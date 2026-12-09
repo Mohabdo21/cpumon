@@ -94,6 +94,11 @@ type CPUFreqInfo struct {
 	CoreID int
 }
 
+type coreIdentity struct {
+	PackageID int
+	CoreID    int
+}
+
 type HwmonTemp struct {
 	Input           string
 	LabelName       string
@@ -101,6 +106,8 @@ type HwmonTemp struct {
 	Max             string
 	faultPath       string
 	coreID          int
+	coreKey         int
+	displayLabel    string
 	limit           string
 	coreLimit       string
 	limitsRefreshAt time.Time

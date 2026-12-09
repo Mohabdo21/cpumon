@@ -104,7 +104,7 @@ func TestUpdateStatsTemperatureChannel(t *testing.T) {
 			var b strings.Builder
 			writeCoreGrid(&b, cores, m.stats, 80, CoreTopology{})
 			found := false
-			for _, line := range strings.Split(b.String(), "\n") {
+			for line := range strings.SplitSeq(b.String(), "\n") {
 				if !strings.Contains(line, "°C /") {
 					continue
 				}

@@ -6,6 +6,18 @@ import (
 	"time"
 )
 
+func TestGridFitsPackageQualifiedCoreLabels(t *testing.T) {
+	cores := []CoreStatus{
+		{Label: "Core 0 (package 0)", Temp: "+45.0°C"},
+		{Label: "Core 0 (package 1)", Temp: "+46.0°C"},
+	}
+	var b strings.Builder
+	writeCoreRows(&b, cores, 85)
+	if strings.Count(b.String(), "\n") != 2 {
+		t.Fatalf("package-qualified rows would wrap: %q", b.String())
+	}
+}
+
 func TestRenderFullMetrics(t *testing.T) {
 	m := Metrics{
 		DeviceModel: "ThinkPad X1",

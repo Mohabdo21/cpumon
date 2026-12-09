@@ -275,15 +275,8 @@ func writeCoreGroup(b *strings.Builder, title string, cores []CoreStatus, width 
 }
 
 func coreEntryWidth(c CoreStatus) int {
-	freq := c.Freq
-	if freq == "" {
-		freq = "---"
-	}
-	usage := "  ---"
-	if c.Usage >= 0 {
-		usage = fmt.Sprintf("%4.0f%%", c.Usage)
-	}
-	w := 2 + 9 + 1 + len(freq) + 1 + len(usage) + 1 + 8
+	// Match the padded label, frequency, usage, and temperature in writeCoreEntry.
+	w := 2 + max(9, len(c.Label)+1) + 1 + max(10, len(c.Freq)) + 1 + 5 + 1 + 8
 	if c.CoreLimit != "" {
 		w += 1 + len(c.CoreLimit)
 	}
@@ -298,7 +291,7 @@ func writeCoreRows(b *strings.Builder, cores []CoreStatus, width int) {
 		}
 	}
 	gap := 4
-	cols := min(max(1, (width-2)/(maxW+gap)), len(cores))
+	cols := min(max(1, (width+gap)/(maxW+gap)), len(cores))
 	rows := (len(cores) + cols - 1) / cols
 	for r := range rows {
 		for c := range cols {

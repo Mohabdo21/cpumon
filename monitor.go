@@ -43,9 +43,9 @@ type Monitor struct {
 func NewMonitor() (*Monitor, error) {
 	fr := sysFileReader{}
 
-	hwmonPath := discoverHwmonCPU(fr)
-	cpuFreqs := discoverCPUTopology(fr)
-	hwmonTemps := discoverHwmonTemps(fr, hwmonPath)
+	cpuCoreMap, topology := discoverCPUCoreMap(fr, "/sys")
+	cpuFreqs := discoverCPUTopology(cpuCoreMap)
+	hwmonTemps := discoverCPUTemps(fr, "/sys")
 	fanFiles := discoverFanFiles("/sys")
 	thinkpadFan := fileExists(thinkpadFanPath)
 	throttleOK := fileExists(cpuThrottlePath)
@@ -71,13 +71,13 @@ func NewMonitor() (*Monitor, error) {
 		curCoreBuf:   make(map[int]CPUTimes, len(prevCore)),
 		coreDeltaBuf: make(map[int]cpuDelta, len(prevCore)),
 		coreUsageBuf: make(map[int]float64, len(prevCore)),
-		cpuCoreMap:   discoverCPUCoreMap(fr),
+		cpuCoreMap:   cpuCoreMap,
 		coreFreqBuf:  make(map[int]string, 32),
 		coreBuf:      make([]CoreStatus, 0, 32),
 		lineBuf:      make([]string, 0, 32),
 	}
 
-	m.topology = discoverCoreClasses(fr, m.cpuCoreMap)
+	m.topology = discoverCoreClasses(fr, m.cpuCoreMap, topology)
 	prepareThermalOrder(m.hwmonTemps, &m.topology)
 
 	m.rapl = raplState{zones: discoverRAPL(fr)}
