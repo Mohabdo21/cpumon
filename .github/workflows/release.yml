@@ -148,6 +148,8 @@ jobs:
   aur:
     needs: [validate, publish]
     uses: $/.github/workflows/aur.yml
+    secrets:
+      AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
     permissions:
       contents: read
     with:

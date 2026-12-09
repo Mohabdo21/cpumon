@@ -3,6 +3,9 @@ name: Publish AUR
 
 on:
   workflow_call:
+    secrets:
+      AUR_SSH_PRIVATE_KEY:
+        required: true
     inputs:
       tag:
         description: Release tag to publish
