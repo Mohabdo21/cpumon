@@ -41,6 +41,7 @@ func enableRawMode() (orig syscall.Termios, err error) {
 	}
 
 	raw := orig
+	raw.Iflag &^= syscall.IXON
 	raw.Lflag &^= syscall.ICANON | syscall.ECHO | syscall.ISIG
 	raw.Cc[syscall.VMIN] = 1
 	raw.Cc[syscall.VTIME] = 0

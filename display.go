@@ -224,7 +224,7 @@ func writeCoreGrid(
 		}
 		tc := tempColor(c.TempC)
 		peakStr := ""
-		if stats.Samples > 0 && c.TempC >= 0 {
+		if stats.TempInput != "" && c.Input == stats.TempInput && c.TempC >= 0 {
 			peakStr = fmt.Sprintf("  %s[%.0f°C / %.0f°C]%s",
 				ansiDim, stats.MinTemp, stats.PeakTemp, ansiReset)
 		}
@@ -258,12 +258,22 @@ func writeOrderedCoreGroups(b *strings.Builder, cores []CoreStatus, width int, t
 		writeCoreRows(b, cores, width)
 		return
 	}
-	split := 0
-	for split < len(cores) && topo.Classes[cores[split].coreID] != CoreClassEfficiency {
-		split++
+	for len(cores) > 0 {
+		class := topo.Classes[cores[0].coreID]
+		title := "Other Cores"
+		switch class {
+		case CoreClassPerformance:
+			title = "P-Cores"
+		case CoreClassEfficiency:
+			title = "E-Cores"
+		}
+		split := 1
+		for split < len(cores) && topo.Classes[cores[split].coreID] == class {
+			split++
+		}
+		writeCoreGroup(b, title, cores[:split], width)
+		cores = cores[split:]
 	}
-	writeCoreGroup(b, "P-Cores", cores[:split], width)
-	writeCoreGroup(b, "E-Cores", cores[split:], width)
 }
 
 func writeCoreGroup(b *strings.Builder, title string, cores []CoreStatus, width int) {
@@ -275,15 +285,8 @@ func writeCoreGroup(b *strings.Builder, title string, cores []CoreStatus, width 
 }
 
 func coreEntryWidth(c CoreStatus) int {
-	freq := c.Freq
-	if freq == "" {
-		freq = "---"
-	}
-	usage := "  ---"
-	if c.Usage >= 0 {
-		usage = fmt.Sprintf("%4.0f%%", c.Usage)
-	}
-	w := 2 + 9 + 1 + len(freq) + 1 + len(usage) + 1 + 8
+	// Match the padded label, frequency, usage, and temperature in writeCoreEntry.
+	w := 2 + max(9, len(c.Label)+1) + 1 + max(10, len(c.Freq)) + 1 + 5 + 1 + 8
 	if c.CoreLimit != "" {
 		w += 1 + len(c.CoreLimit)
 	}
@@ -298,7 +301,7 @@ func writeCoreRows(b *strings.Builder, cores []CoreStatus, width int) {
 		}
 	}
 	gap := 4
-	cols := min(max(1, (width-2)/(maxW+gap)), len(cores))
+	cols := min(max(1, (width+gap)/(maxW+gap)), len(cores))
 	rows := (len(cores) + cols - 1) / cols
 	for r := range rows {
 		for c := range cols {
@@ -370,8 +373,8 @@ func printSessionSummary(s SessionStats) {
 	fmt.Printf("\n%s-- Session Summary --%s\n", ansiBold, ansiReset)
 	writeSummaryField("Duration:", fmt.Sprintf("%dm%ds (%d samples)", mins, secs, s.Samples))
 
-	if s.Samples > 0 {
-		avgCPU := s.TotalCPU / float64(s.Samples)
+	if s.CPUSamples > 0 {
+		avgCPU := s.TotalCPU / float64(s.CPUSamples)
 		writeSummaryField("CPU Usage:", fmt.Sprintf("avg %.1f%%  peak %.1f%%", avgCPU, s.PeakCPU))
 	}
 
@@ -383,15 +386,15 @@ func printSessionSummary(s SessionStats) {
 		)
 	}
 
-	if s.Samples > 0 && s.PeakTemp > 0 {
+	if s.TempInput != "" {
 		writeSummaryField(
 			"Temperature:",
 			fmt.Sprintf("min %.0f°C  peak %.0f°C", s.MinTemp, s.PeakTemp),
 		)
 	}
 
-	if s.PowerSamples > 0 {
-		avgPower := s.TotalPower / float64(s.PowerSamples)
+	if s.PowerDuration > 0 {
+		avgPower := s.TotalEnergyJ / s.PowerDuration.Seconds()
 		writeSummaryField("Power:", fmt.Sprintf("avg %.1f W  peak %.1f W", avgPower, s.PeakPower))
 	}
 

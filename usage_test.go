@@ -52,6 +52,13 @@ func TestReadProcStat(t *testing.T) {
 			wantAgg: CPUTimes{Idle: 30, Total: 160, Valid: true},
 		},
 		{
+			name: "guest ticks already included in user and nice",
+			data: "cpu 100 20 30 50 10 5 7 8 80 15\n" +
+				"cpu0 100 20 30 50 10 5 7 8 80 15\n",
+			wantAgg:  CPUTimes{Idle: 60, Total: 230, Valid: true},
+			wantCore: map[int]CPUTimes{0: {Idle: 60, Total: 230, Valid: true}},
+		},
+		{
 			name:    "read error returns invalid",
 			errPath: procStatPath,
 			wantAgg: CPUTimes{}, wantCore: nil,
@@ -135,6 +142,12 @@ func TestCalcUsage(t *testing.T) {
 			cur:  CPUTimes{Idle: 40, Total: 200, Valid: true},
 			want: -1,
 		},
+		{
+			name: "idle delta exceeds total delta",
+			prev: CPUTimes{Idle: 50, Total: 100, Valid: true},
+			cur:  CPUTimes{Idle: 70, Total: 110, Valid: true},
+			want: -1,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -195,6 +208,12 @@ func TestCalcPerCoreUsage(t *testing.T) {
 			prev: nil,
 			cur:  map[int]CPUTimes{},
 			want: nil,
+		},
+		{
+			name: "idle delta exceeds total delta skipped",
+			prev: map[int]CPUTimes{0: {Idle: 50, Total: 100, Valid: true}},
+			cur:  map[int]CPUTimes{0: {Idle: 70, Total: 110, Valid: true}},
+			want: map[int]float64{},
 		},
 		{
 			name: "total decrease skipped",

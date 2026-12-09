@@ -48,15 +48,18 @@ var (
 )
 
 type SessionStats struct {
-	PeakCPU      float64
-	PeakTemp     float64
-	MinTemp      float64
-	Samples      uint64
-	StartTime    time.Time
-	TotalCPU     float64
-	PeakPower    float64
-	TotalPower   float64
-	PowerSamples uint64
+	PeakCPU       float64
+	PeakTemp      float64
+	MinTemp       float64
+	TempInput     string
+	Samples       uint64
+	StartTime     time.Time
+	TotalCPU      float64
+	CPUSamples    uint64
+	PeakPower     float64
+	PowerInput    string
+	TotalEnergyJ  float64
+	PowerDuration time.Duration
 
 	// CPU frequency in kHz and fan speed in RPM, sampled per tick.
 	// Sample counters are int64 to match the int64 totals (no conversions).
@@ -92,12 +95,20 @@ type CPUFreqInfo struct {
 	CoreID int
 }
 
+type coreIdentity struct {
+	PackageID int
+	CoreID    int
+}
+
 type HwmonTemp struct {
 	Input           string
 	LabelName       string
 	Crit            string
 	Max             string
+	faultPath       string
 	coreID          int
+	coreKey         int
+	displayLabel    string
 	limit           string
 	coreLimit       string
 	limitsRefreshAt time.Time
@@ -105,6 +116,7 @@ type HwmonTemp struct {
 
 type CoreStatus struct {
 	coreID    int
+	Input     string
 	Label     string
 	Freq      string
 	Usage     float64

@@ -113,3 +113,66 @@ func TestCoreGridGroupsSurviveMissingSensors(t *testing.T) {
 		}
 	}
 }
+
+func TestCoreGridKeepsUnknownClassesNeutral(t *testing.T) {
+	topo := CoreTopology{
+		Hybrid: true, complete: true, packageCount: 2,
+		CoreIDs: map[coreIdentity]int{
+			{PackageID: 0, CoreID: 2}: 12,
+			{PackageID: 0, CoreID: 4}: 14,
+			{PackageID: 0, CoreID: 6}: 16,
+			{PackageID: 0, CoreID: 8}: 18,
+			{PackageID: 1, CoreID: 0}: 20,
+		},
+		Classes: map[int]CoreClass{
+			12: CoreClassPerformance,
+			14: CoreClassEfficiency,
+			16: CoreClassUnknown,
+			9:  CoreClassPerformance,
+		},
+	}
+	files := map[string]string{
+		"known/c2": "40000", "known/c4": "42000", "known/c6": "43000",
+		"known/c8": "44000", "unjoined/c9": "45000",
+	}
+	temps := []HwmonTemp{
+		{Input: "unjoined/c9", LabelName: "Core 9"},
+		{Input: "known/c8", LabelName: "Core 8"},
+		{Input: "known/c4", LabelName: "Core 4"},
+		{Input: "known/c6", LabelName: "Core 6"},
+		{Input: "known/c2", LabelName: "Core 2"},
+	}
+	prepareThermalOrder(temps, &topo)
+	wantInputs := []string{"known/c2", "known/c4", "known/c6", "known/c8", "unjoined/c9"}
+	for i, temp := range temps {
+		if temp.Input != wantInputs[i] {
+			t.Fatalf("cached order[%d] = %q, want %q", i, temp.Input, wantInputs[i])
+		}
+	}
+	gridItem := regexp.MustCompile(`P-Cores|E-Cores|Other Cores|Core \d+`)
+	fr := mkMock(files)
+	var buf []CoreStatus
+	for _, tt := range []struct {
+		remove string
+		want   []string
+	}{
+		{want: []string{"P-Cores", "Core 2", "E-Cores", "Core 4", "Other Cores", "Core 6", "Core 8", "Core 9"}},
+		{remove: "known/c2", want: []string{"E-Cores", "Core 4", "Other Cores", "Core 6", "Core 8", "Core 9"}},
+		{remove: "known/c4", want: []string{"Other Cores", "Core 6", "Core 8", "Core 9"}},
+		{remove: "known/c6", want: []string{"Other Cores", "Core 8", "Core 9"}},
+		{remove: "known/c8", want: []string{"Other Cores", "Core 9"}},
+	} {
+		delete(files, tt.remove)
+		for _, width := range []int{40, 200} {
+			cores, err := readThermalFromHwmon(fr, temps, nil, nil, &buf)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var out strings.Builder
+			writeCoreGrid(&out, cores, SessionStats{}, width, topo)
+			if got := gridItem.FindAllString(out.String(), -1); !slices.Equal(got, tt.want) {
+				t.Fatalf("removed=%q width=%d: grid = %q, want %q", tt.remove, width, got, tt.want)
+			}
+		}
+	}
+}

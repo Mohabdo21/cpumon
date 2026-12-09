@@ -43,9 +43,9 @@ type Monitor struct {
 func NewMonitor() (*Monitor, error) {
 	fr := sysFileReader{}
 
-	hwmonPath := discoverHwmonCPU(fr)
-	cpuFreqs := discoverCPUTopology(fr)
-	hwmonTemps := discoverHwmonTemps(fr, hwmonPath)
+	cpuCoreMap, topology := discoverCPUCoreMap(fr, "/sys")
+	cpuFreqs := discoverCPUTopology(cpuCoreMap)
+	hwmonTemps := discoverCPUTemps(fr, "/sys")
 	fanFiles := discoverFanFiles("/sys")
 	thinkpadFan := fileExists(thinkpadFanPath)
 	throttleOK := fileExists(cpuThrottlePath)
@@ -71,18 +71,16 @@ func NewMonitor() (*Monitor, error) {
 		curCoreBuf:   make(map[int]CPUTimes, len(prevCore)),
 		coreDeltaBuf: make(map[int]cpuDelta, len(prevCore)),
 		coreUsageBuf: make(map[int]float64, len(prevCore)),
-		cpuCoreMap:   discoverCPUCoreMap(fr),
+		cpuCoreMap:   cpuCoreMap,
 		coreFreqBuf:  make(map[int]string, 32),
 		coreBuf:      make([]CoreStatus, 0, 32),
 		lineBuf:      make([]string, 0, 32),
 	}
 
-	m.topology = discoverCoreClasses(fr, m.cpuCoreMap)
+	m.topology = discoverCoreClasses(fr, m.cpuCoreMap, topology)
 	prepareThermalOrder(m.hwmonTemps, &m.topology)
 
-	if zones := discoverRAPL(fr); len(zones) > 0 {
-		m.rapl = newRAPLState(fr, zones)
-	}
+	m.rapl = raplState{zones: discoverRAPL(fr)}
 
 	hasFreq := len(cpuFreqs) > 0
 	hasThermal := len(hwmonTemps) > 0
@@ -149,38 +147,52 @@ func (m *Monitor) updateStats(
 			m.stats.PeakCPU = usage
 		}
 		m.stats.TotalCPU += usage
+		m.stats.CPUSamples++
 	}
 
 	for _, c := range cores {
-		if !c.IsPackage || c.TempC < 0 {
+		if !c.IsPackage || c.TempC < 0 || c.Input == "" {
 			continue
 		}
-		if m.stats.Samples == 0 || c.TempC > m.stats.PeakTemp {
+		if m.stats.TempInput == "" {
+			m.stats.TempInput = c.Input
 			m.stats.PeakTemp = c.TempC
-		}
-		if m.stats.Samples == 0 || c.TempC < m.stats.MinTemp {
 			m.stats.MinTemp = c.TempC
 		}
+		if c.Input != m.stats.TempInput {
+			continue
+		}
+		m.stats.PeakTemp = max(m.stats.PeakTemp, c.TempC)
+		m.stats.MinTemp = min(m.stats.MinTemp, c.TempC)
 		break
 	}
 
-	if power.Available {
-		for _, z := range power.Zones {
-			if z.Name == "Package" {
-				if z.Watts > m.stats.PeakPower {
-					m.stats.PeakPower = z.Watts
-				}
-				m.stats.TotalPower += z.Watts
-				m.stats.PowerSamples++
-				break
-			}
-		}
-	}
-
+	m.accumPower(power)
 	m.accumFreq(avgFreqKHZ)
 	m.accumFan(fanRPM)
 
 	m.stats.Samples++
+}
+
+func (m *Monitor) accumPower(power PowerReading) {
+	if !power.Available {
+		return
+	}
+	for _, z := range power.Zones {
+		if z.Name != "Package" || z.EnergyPath == "" || z.Elapsed <= 0 || z.EnergyJ < 0 {
+			continue
+		}
+		if m.stats.PowerInput == "" {
+			m.stats.PowerInput = z.EnergyPath
+		}
+		if z.EnergyPath != m.stats.PowerInput {
+			continue
+		}
+		m.stats.PeakPower = max(m.stats.PeakPower, z.Watts)
+		m.stats.TotalEnergyJ += z.EnergyJ
+		m.stats.PowerDuration += z.Elapsed
+		break
+	}
 }
 
 func (m *Monitor) accumFreq(kHz int64) {

@@ -12,7 +12,8 @@ type CPUTimes struct {
 }
 
 func parseProcStatFields(fields []string) (idle, total uint64) {
-	for i := 1; i < len(fields); i++ {
+	// guest and guest_nice are already included in user and nice.
+	for i := 1; i < len(fields) && i <= 8; i++ {
 		v, _ := strconv.ParseUint(fields[i], 10, 64)
 		total += v
 		if i == 4 || i == 5 {
@@ -71,10 +72,14 @@ func calcUsage(prev, cur CPUTimes) float64 {
 		return -1
 	}
 	dt := cur.Total - prev.Total
+	di := cur.Idle - prev.Idle
+	if di > dt {
+		return -1
+	}
 	if dt == 0 {
 		return 0
 	}
-	return float64(dt-(cur.Idle-prev.Idle)) / float64(dt) * 100
+	return float64(dt-di) / float64(dt) * 100
 }
 
 type cpuDelta struct{ busy, total uint64 }
@@ -112,6 +117,9 @@ func calcPerCoreUsage(prev, cur map[int]CPUTimes, cpuToCore map[int]int,
 
 		dt := c.Total - p.Total
 		di := c.Idle - p.Idle
+		if di > dt {
+			continue
+		}
 
 		d := agg[coreID]
 		d.busy += dt - di

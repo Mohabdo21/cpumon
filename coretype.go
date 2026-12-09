@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strconv"
+	"strings"
 )
 
 type CoreClass int
@@ -17,16 +18,18 @@ const (
 
 type CoreTopology struct {
 	Classes map[int]CoreClass
-	Hybrid  bool
-	Vendor  string
-	label   string
+	// Core keys are the lowest logical CPU ID for each package/core pair.
+	CoreIDs      map[coreIdentity]int
+	Hybrid       bool
+	Vendor       string
+	label        string
+	packageCount int
+	complete     bool
 }
 
 // prepareThermalOrder caches core IDs and groups sensors before sampling or rendering.
 func prepareThermalOrder(temps []HwmonTemp, topo *CoreTopology) {
-	for i := range temps {
-		temps[i].coreID = extractCoreID(temps[i].LabelName)
-	}
+	prepareThermalIdentities(temps, topo)
 	sort.SliceStable(temps, func(i, j int) bool {
 		a, b := temps[i].coreID, temps[j].coreID
 		if (a < 0) != (b < 0) {
@@ -35,18 +38,90 @@ func prepareThermalOrder(temps []HwmonTemp, topo *CoreTopology) {
 		if a < 0 || !topo.Hybrid {
 			return false
 		}
-		aEff, bEff := topo.Classes[a] == CoreClassEfficiency, topo.Classes[b] == CoreClassEfficiency
-		if aEff != bEff {
-			return !aEff
+		aClass := topo.Classes[temps[i].coreKey]
+		bClass := topo.Classes[temps[j].coreKey]
+		if aClass != bClass {
+			if aClass == CoreClassUnknown {
+				return false
+			}
+			if bClass == CoreClassUnknown {
+				return true
+			}
+			return aClass < bClass
 		}
 		return a < b
 	})
 	topo.label = coreClassLabel(*topo)
 }
 
-func discoverCoreClasses(fr FileReader, coreMap map[int]int) CoreTopology {
-	topo := CoreTopology{Classes: make(map[int]CoreClass)}
+func prepareThermalIdentities(temps []HwmonTemp, topo *CoreTopology) {
+	packages := thermalDevicePackages(temps, topo)
+	for i := range temps {
+		temp := &temps[i]
+		temp.coreID = extractCoreID(temp.LabelName)
+		temp.coreKey = temp.coreID
+		temp.displayLabel = temp.LabelName
+		dir := filepath.Dir(temp.Input)
+		packageID, matched := packages[dir]
+		if temp.coreID >= 0 && topo.CoreIDs != nil {
+			temp.coreKey = -1
+			if matched {
+				temp.coreKey = topo.CoreIDs[coreIdentity{PackageID: packageID, CoreID: temp.coreID}]
+			}
+		}
+		if temp.coreID >= 0 && topo.packageCount > 1 {
+			if matched {
+				temp.displayLabel = fmt.Sprintf("%s (package %d)", temp.LabelName, packageID)
+			}
+		}
+		temp.faultPath = strings.TrimSuffix(temp.Input, "_input") + "_fault"
+	}
+	disambiguateThermalLabels(temps)
+}
 
+func disambiguateThermalLabels(temps []HwmonTemp) {
+	dirs := make(map[string]string)
+	duplicates := make(map[string]bool)
+	for _, temp := range temps {
+		dir := filepath.Dir(temp.Input)
+		if previous, exists := dirs[temp.displayLabel]; exists && previous != dir {
+			duplicates[temp.displayLabel] = true
+		}
+		dirs[temp.displayLabel] = dir
+	}
+	for i := range temps {
+		temp := &temps[i]
+		if duplicates[temp.displayLabel] {
+			temp.displayLabel = fmt.Sprintf(
+				"%s (%s)",
+				temp.displayLabel,
+				filepath.Base(filepath.Dir(temp.Input)),
+			)
+		}
+	}
+}
+
+func thermalDevicePackages(temps []HwmonTemp, topo *CoreTopology) map[string]int {
+	deviceCores := make(map[string]map[int]bool)
+	for _, temp := range temps {
+		if id := extractCoreID(temp.LabelName); id >= 0 {
+			dir := filepath.Dir(temp.Input)
+			if deviceCores[dir] == nil {
+				deviceCores[dir] = make(map[int]bool)
+			}
+			deviceCores[dir][id] = true
+		}
+	}
+	packages := make(map[string]int)
+	for dir, cores := range deviceCores {
+		if id, ok := matchThermalPackage(cores, topo); ok {
+			packages[dir] = id
+		}
+	}
+	return packages
+}
+
+func discoverCoreClasses(fr FileReader, coreMap map[int]int, topo CoreTopology) CoreTopology {
 	if detectIntelHybrid(fr, coreMap, &topo) {
 		return topo
 	}
@@ -54,6 +129,32 @@ func discoverCoreClasses(fr FileReader, coreMap map[int]int) CoreTopology {
 		return topo
 	}
 	return topo
+}
+
+func matchThermalPackage(cores map[int]bool, topo *CoreTopology) (int, bool) {
+	if !topo.complete {
+		return -1, false
+	}
+	candidates := make(map[int]bool)
+	for identity := range topo.CoreIDs {
+		candidates[identity.PackageID] = true
+	}
+	// coretemp labels contain logical die IDs, not physical package IDs.
+	// Only join when the device's complete core set identifies one package.
+	for packageID := range candidates {
+		for coreID := range cores {
+			if _, exists := topo.CoreIDs[coreIdentity{PackageID: packageID, CoreID: coreID}]; !exists {
+				delete(candidates, packageID)
+				break
+			}
+		}
+	}
+	if len(candidates) == 1 {
+		for packageID := range candidates {
+			return packageID, true
+		}
+	}
+	return -1, false
 }
 
 func classifyByThreshold(
@@ -146,7 +247,10 @@ func extractCoreID(label string) int {
 	if m == nil {
 		return -1
 	}
-	id, _ := strconv.Atoi(m[1])
+	id, err := strconv.Atoi(m[1])
+	if err != nil {
+		return -1
+	}
 	return id
 }
 
