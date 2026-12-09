@@ -99,6 +99,7 @@ type HwmonTemp struct {
 	LabelName       string
 	Crit            string
 	Max             string
+	faultPath       string
 	coreID          int
 	limit           string
 	coreLimit       string

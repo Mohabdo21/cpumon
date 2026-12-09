@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strconv"
+	"strings"
 )
 
 type CoreClass int
@@ -26,6 +27,7 @@ type CoreTopology struct {
 func prepareThermalOrder(temps []HwmonTemp, topo *CoreTopology) {
 	for i := range temps {
 		temps[i].coreID = extractCoreID(temps[i].LabelName)
+		temps[i].faultPath = strings.TrimSuffix(temps[i].Input, "_input") + "_fault"
 	}
 	sort.SliceStable(temps, func(i, j int) bool {
 		a, b := temps[i].coreID, temps[j].coreID

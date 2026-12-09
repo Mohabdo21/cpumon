@@ -179,6 +179,9 @@ func readThermalFromHwmon(
 	now := time.Now()
 	for i := range temps {
 		t := &temps[i]
+		if !hwmonFaultClear(fr, t.faultPath) {
+			continue
+		}
 		milli, ok := readInt(fr, t.Input)
 		if !ok {
 			continue

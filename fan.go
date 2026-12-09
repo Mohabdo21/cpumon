@@ -123,11 +123,7 @@ func readHwmonFan(
 }
 
 func readHwmonFanRPM(fr FileReader, path string) int64 {
-	fault, err := fr.Read(strings.Replace(path, "_input", "_fault", 1))
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return -1
-	}
-	if err == nil && fault != "0" {
+	if !hwmonFaultClear(fr, strings.Replace(path, "_input", "_fault", 1)) {
 		return -1
 	}
 	rpm, ok := readInt(fr, path)
@@ -139,4 +135,12 @@ func readHwmonFanRPM(fr FileReader, path string) int64 {
 		return -1
 	}
 	return rpm
+}
+
+func hwmonFaultClear(fr FileReader, path string) bool {
+	fault, err := fr.Read(path)
+	if err != nil {
+		return errors.Is(err, os.ErrNotExist)
+	}
+	return fault == "0"
 }
