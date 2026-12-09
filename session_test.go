@@ -58,6 +58,109 @@ func TestUpdateStatsMissingCPU(t *testing.T) {
 	}
 }
 
+func TestSessionPowerMeanUsesMeasuredEnergyAndTime(t *testing.T) {
+	start := time.Unix(100, 0)
+	m := &Monitor{stats: SessionStats{StartTime: time.Now()}}
+	rapl := raplState{zones: []RAPLZone{{
+		Name: formatRAPLName("package-2"), EnergyPath: "/package", prevTime: start,
+	}}}
+	fr := mkMock(map[string]string{})
+	for _, sample := range []struct {
+		seconds time.Duration
+		energy  string
+	}{
+		{1, "10000000"},
+		{2, "invalid"},
+		{3, "-1"},
+		{4, "50000000"},
+		{5, ""},
+	} {
+		fr.files["/package"] = sample.energy
+		power := rapl.readAt(fr, start.Add(sample.seconds*time.Second))
+		m.updateStats(-1, nil, power, 0, -1)
+	}
+	if m.stats.TotalEnergyJ != 50 || m.stats.PowerDuration != 4*time.Second {
+		t.Fatalf("power totals = %+v, want 50 J over 4 s", m.stats)
+	}
+	out := captureStdout(t, func() { printSessionSummary(m.stats) })
+	if !strings.Contains(out, "avg 12.5 W  peak 13.3 W") {
+		t.Fatalf("power summary must use 50 J / 4 s, not mean sample watts:\n%s", out)
+	}
+}
+
+func TestSessionPowerKeepsOnePackage(t *testing.T) {
+	for _, selected := range []string{"/package0", "/package1"} {
+		t.Run(selected, func(t *testing.T) {
+			start := time.Unix(100, 0)
+			m := &Monitor{stats: SessionStats{StartTime: time.Now()}}
+			rapl := raplState{zones: []RAPLZone{
+				{Name: "Package", EnergyPath: "/package0", prevTime: start},
+				{Name: "Package", EnergyPath: "/package1", prevTime: start},
+			}}
+			other := "/package1"
+			if selected == other {
+				other = "/package0"
+			}
+			fr := mkMock(map[string]string{selected: "10000000"})
+			m.updateStats(-1, nil, rapl.readAt(fr, start.Add(time.Second)), 0, -1)
+
+			delete(fr.files, selected)
+			fr.files[other] = "200000000"
+			m.updateStats(-1, nil, rapl.readAt(fr, start.Add(2*time.Second)), 0, -1)
+			out := captureStdout(t, func() { printSessionSummary(m.stats) })
+			if !strings.Contains(out, "avg 10.0 W  peak 10.0 W") {
+				t.Fatalf("failed package switched the session to another socket:\n%s", out)
+			}
+
+			fr.files[selected] = "30000000"
+			fr.files[other] = "300000000"
+			m.updateStats(-1, nil, rapl.readAt(fr, start.Add(3*time.Second)), 0, -1)
+			out = captureStdout(t, func() { printSessionSummary(m.stats) })
+			if !strings.Contains(out, "avg 10.0 W  peak 10.0 W") {
+				t.Fatalf("recovered package did not retain its session identity:\n%s", out)
+			}
+			if m.stats.PowerInput != selected || m.stats.TotalEnergyJ != 30 ||
+				m.stats.PowerDuration != 3*time.Second {
+				t.Fatalf("power totals = %+v, want only selected package %s", m.stats, selected)
+			}
+		})
+	}
+}
+
+func TestSessionPowerZeroEnergyIsMeasured(t *testing.T) {
+	start := time.Unix(100, 0)
+	m := &Monitor{stats: SessionStats{StartTime: time.Now()}}
+	rapl := raplState{zones: []RAPLZone{{
+		Name: "Package", EnergyPath: "/package", prevTime: start,
+	}}}
+	fr := mkMock(map[string]string{"/package": "0"})
+	m.updateStats(-1, nil, rapl.readAt(fr, start.Add(time.Second)), 0, -1)
+	out := captureStdout(t, func() { printSessionSummary(m.stats) })
+	if !strings.Contains(out, "avg 0.0 W  peak 0.0 W") {
+		t.Fatalf("zero energy interval must be included in power summary:\n%s", out)
+	}
+}
+
+func TestSessionPowerOmitsUnmeasuredIntervals(t *testing.T) {
+	for _, zone := range []PowerZone{
+		{Name: "Cores", EnergyPath: "/cores", EnergyJ: 1, Elapsed: time.Second},
+		{Name: "Package", EnergyJ: 1, Elapsed: time.Second},
+		{Name: "Package", EnergyPath: "/package", EnergyJ: 1},
+		{Name: "Package", EnergyPath: "/package", EnergyJ: 1, Elapsed: -time.Second},
+		{Name: "Package", EnergyPath: "/package", EnergyJ: -1, Elapsed: time.Second},
+	} {
+		m := &Monitor{stats: SessionStats{StartTime: time.Now()}}
+		m.updateStats(-1, nil, PowerReading{Available: true, Zones: []PowerZone{zone}}, 0, -1)
+		if m.stats.PowerInput != "" || m.stats.PowerDuration != 0 || m.stats.TotalEnergyJ != 0 {
+			t.Fatalf("unmeasured interval %+v changed power totals: %+v", zone, m.stats)
+		}
+		out := captureStdout(t, func() { printSessionSummary(m.stats) })
+		if strings.Contains(out, "Power:") {
+			t.Fatalf("summary reports unmeasured interval %+v:\n%s", zone, out)
+		}
+	}
+}
+
 func TestUpdateStatsTemperatureChannel(t *testing.T) {
 	fr := mkMock(map[string]string{})
 	temps := []HwmonTemp{

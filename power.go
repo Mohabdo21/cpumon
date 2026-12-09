@@ -20,8 +20,11 @@ type PowerReading struct {
 }
 
 type PowerZone struct {
-	Name  string
-	Watts float64
+	Name       string
+	Watts      float64
+	EnergyPath string
+	EnergyJ    float64
+	Elapsed    time.Duration
 }
 
 type raplState struct {
@@ -81,9 +84,16 @@ func energyDelta(cur, prev, maxRange int64) int64 {
 }
 
 func formatRAPLName(name string) string {
-	switch strings.ToLower(name) {
-	case "package-0", "package-1":
+	lower := strings.ToLower(name)
+	if suffix, ok := strings.CutPrefix(lower, "package-"); ok && suffix != "" {
+		for _, digit := range suffix {
+			if digit < '0' || digit > '9' {
+				return name
+			}
+		}
 		return "Package"
+	}
+	switch lower {
 	case "core":
 		return "Cores"
 	case "uncore":
@@ -122,18 +132,22 @@ func (s *raplState) readAt(fr FileReader, now time.Time) PowerReading {
 			z.prevUJ, z.prevTime = cur, now
 			continue
 		}
-		dt := now.Sub(z.prevTime).Seconds()
+		dt := now.Sub(z.prevTime)
 		if dt <= 0 {
 			continue
 		}
 
 		delta := energyDelta(cur, z.prevUJ, z.MaxRangeUJ)
-		watts := float64(delta) / 1e6 / dt
+		energyJ := float64(delta) / 1e6
+		watts := energyJ / dt.Seconds()
 		z.prevUJ, z.prevTime = cur, now
 
 		result.Zones = append(result.Zones, PowerZone{
-			Name:  z.Name,
-			Watts: watts,
+			Name:       z.Name,
+			Watts:      watts,
+			EnergyPath: z.EnergyPath,
+			EnergyJ:    energyJ,
+			Elapsed:    dt,
 		})
 	}
 

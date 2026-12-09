@@ -393,8 +393,8 @@ func printSessionSummary(s SessionStats) {
 		)
 	}
 
-	if s.PowerSamples > 0 {
-		avgPower := s.TotalPower / float64(s.PowerSamples)
+	if s.PowerDuration > 0 {
+		avgPower := s.TotalEnergyJ / s.PowerDuration.Seconds()
 		writeSummaryField("Power:", fmt.Sprintf("avg %.1f W  peak %.1f W", avgPower, s.PeakPower))
 	}
 

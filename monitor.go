@@ -167,23 +167,32 @@ func (m *Monitor) updateStats(
 		break
 	}
 
-	if power.Available {
-		for _, z := range power.Zones {
-			if z.Name == "Package" {
-				if z.Watts > m.stats.PeakPower {
-					m.stats.PeakPower = z.Watts
-				}
-				m.stats.TotalPower += z.Watts
-				m.stats.PowerSamples++
-				break
-			}
-		}
-	}
-
+	m.accumPower(power)
 	m.accumFreq(avgFreqKHZ)
 	m.accumFan(fanRPM)
 
 	m.stats.Samples++
+}
+
+func (m *Monitor) accumPower(power PowerReading) {
+	if !power.Available {
+		return
+	}
+	for _, z := range power.Zones {
+		if z.Name != "Package" || z.EnergyPath == "" || z.Elapsed <= 0 || z.EnergyJ < 0 {
+			continue
+		}
+		if m.stats.PowerInput == "" {
+			m.stats.PowerInput = z.EnergyPath
+		}
+		if z.EnergyPath != m.stats.PowerInput {
+			continue
+		}
+		m.stats.PeakPower = max(m.stats.PeakPower, z.Watts)
+		m.stats.TotalEnergyJ += z.EnergyJ
+		m.stats.PowerDuration += z.Elapsed
+		break
+	}
 }
 
 func (m *Monitor) accumFreq(kHz int64) {

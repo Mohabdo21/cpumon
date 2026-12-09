@@ -9,6 +9,21 @@ import (
 // raplMaxTest is a real Intel RAPL max_energy_range_uj.
 const raplMaxTest = 262143328850
 
+func TestFormatRAPLName(t *testing.T) {
+	for name, want := range map[string]string{
+		"package-0": "Package", "package-1": "Package", "package-2": "Package",
+		"package-17": "Package", "PACKAGE-2": "Package",
+		"core": "Cores", "uncore": "Uncore", "dram": "DRAM", "psys": "Platform",
+		"Package": "Package", "custom": "custom", "": "",
+		"package-": "package-", "package-x": "package-x", "package--2": "package--2",
+		"package-+2": "package-+2", "package-2-other": "package-2-other",
+	} {
+		if got := formatRAPLName(name); got != want {
+			t.Errorf("formatRAPLName(%q) = %q, want %q", name, got, want)
+		}
+	}
+}
+
 func TestEnergyDelta(t *testing.T) {
 	tests := []struct {
 		name string
