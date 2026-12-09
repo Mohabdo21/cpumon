@@ -5,13 +5,13 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"runtime/debug"
+	"strings"
 	"time"
 )
 
-const releaseVersion = "0.2.12"
-
 var (
-	version = releaseVersion
+	version string
 	commit  = "unknown"
 )
 
@@ -20,6 +20,12 @@ func canReadPower() bool {
 }
 
 func main() {
+	if version == "" {
+		version = "dev"
+		if info, ok := debug.ReadBuildInfo(); ok && strings.HasPrefix(info.Main.Version, "v") {
+			version = strings.TrimPrefix(info.Main.Version, "v")
+		}
+	}
 	interval := flag.Duration("i", time.Second, "refresh interval (default 1s, min 100ms)")
 	showVersion := flag.Bool("V", false, "print version and exit")
 	showHelp := flag.Bool("h", false, "show help")

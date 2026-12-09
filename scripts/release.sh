@@ -1,213 +1,62 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-VERSION="${1:-}"
-FORCE=false
-
-# Normalize: ensure v prefix
-if [ -n "$VERSION" ] && [ "${VERSION:0:1}" != "v" ]; then
-	VERSION="v$VERSION"
-fi
-
-RED='\033[0;31m'
-GREEN='\033[0;32m'
-YELLOW='\033[1;33m'
-NC='\033[0m'
-
-info() { echo -e "${GREEN}[INFO]${NC} $*"; }
-warn() { echo -e "${YELLOW}[WARN]${NC} $*"; }
 error() {
-	echo -e "${RED}[ERROR]${NC} $*" >&2
+	printf '%s\n' "$*" >&2
 	exit 1
 }
 
-preflight_checks() {
-	local status
-	status=$(git status --porcelain --untracked-files=all)
-	if [ -n "$status" ]; then
-		error "Working tree has uncommitted changes. Commit or stash first."
-	fi
-	local branch
-	branch=$(git rev-parse --abbrev-ref HEAD)
-	if [ "$branch" != "main" ]; then
-		error "Releases must be cut from 'main', currently on '$branch'"
-	fi
-	if ! command -v gh &>/dev/null; then
-		error "'gh' CLI not found. Install it: https://cli.github.com/"
-	fi
-	git fetch --tags origin
-	info "Pre-flight checks passed"
+valid_version() {
+	[[ "$1" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
 }
 
-resolve_version() {
-	local latest_tag
-	latest_tag=$(git describe --tags --abbrev=0 2>/dev/null || echo "v0.0.0")
-
-	if [ -z "$VERSION" ]; then
-		local base="${latest_tag#v}"
-		local major minor patch
-		IFS='.' read -r major minor patch <<<"$base"
-		: "${patch:=0}"
-		VERSION="v$major.$minor.$((patch + 1))"
-		info "No version specified. Suggesting: $VERSION (latest was $latest_tag)"
-		read -r -p "Press Enter to use $VERSION, or type a different version: " input
-		if [ -n "$input" ]; then
-			VERSION="$input"
+suggest_version() {
+	local tags tag latest="v0.0.0" base patch
+	tags=$(git tag --merged HEAD --list 'v*' --sort=-version:refname)
+	while IFS= read -r tag; do
+		if valid_version "$tag"; then
+			latest="$tag"
+			break
 		fi
-	fi
-
-	if ! echo "$VERSION" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
-		error "Version must match 'vX.Y.Z' format, got: $VERSION"
-	fi
-
-	if git rev-parse -q --verify "refs/tags/$VERSION" &>/dev/null; then
-		warn "Tag $VERSION already exists locally."
-		if git ls-remote --tags origin "$VERSION" 2>/dev/null | grep -q .; then
-			warn "Tag $VERSION also exists on remote."
-		fi
-		read -r -p "Re-release (force replace)? [y/N] " confirm
-		if [ "$confirm" != "y" ] && [ "$confirm" != "Y" ]; then
-			error "Aborted. Use a different version."
-		fi
-		FORCE=true
-	fi
-
-	if [ "$(echo -e "$latest_tag\n$VERSION" | sort -V | tail -1)" != "$VERSION" ]; then
-		warn "$VERSION is lower than the latest tag ($latest_tag)"
-		read -r -p "Continue anyway? [y/N] " confirm
-		if [ "$confirm" != "y" ] && [ "$confirm" != "Y" ]; then
-			error "Aborted."
-		fi
-	fi
-
-	info "Releasing version: $VERSION"
-}
-
-generate_changelog() {
-	local prev_tag
-	prev_tag=$(git describe --tags --abbrev=0 2>/dev/null || echo "")
-
-	if [ -z "$prev_tag" ]; then
-		CHANGELOG=$(git log --oneline --format="- %s (%h)" --reverse 2>/dev/null || echo "No commits found.")
-		info "First release. Including all commits."
-	else
-		CHANGELOG=$(git log --oneline --format="- %s (%h)" "$prev_tag"..HEAD 2>/dev/null || echo "No new commits since $prev_tag.")
-	fi
-
-	if [ -z "$CHANGELOG" ] || [ "$CHANGELOG" = "No new commits since $prev_tag." ]; then
-		warn "$CHANGELOG"
-		read -r -p "No new commits. Continue anyway? [y/N] " confirm
-		if [ "$confirm" != "y" ] && [ "$confirm" != "Y" ]; then
-			error "Aborted."
-		fi
-	fi
-
-	CHANGELOG_FILE=$(mktemp)
-	{
-		echo "# Release $VERSION"
-		echo ""
-		echo "$CHANGELOG"
-		echo ""
-	} >"$CHANGELOG_FILE"
-}
-
-bump_version() {
-	local ver_no_v="${VERSION#v}"
-	local current_ver
-	current_ver=$(grep 'const releaseVersion' main.go | cut -d'"' -f2)
-
-	info "Bumping version: $current_ver -> $ver_no_v"
-
-	sed -i "s/const releaseVersion = \"$current_ver\"/const releaseVersion = \"$ver_no_v\"/" main.go
-	git add main.go
-	git commit -m "chore: bump version to $ver_no_v"
-	info "Version bump committed"
-}
-
-build_binaries() {
-	info "Building binaries..."
-	mkdir -p dist
-	local commit
-	commit=$(git rev-parse --short HEAD)
-	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build \
-		-trimpath -ldflags="-s -w -X main.commit=$commit" -buildmode=pie \
-		-o dist/cpumon-linux-amd64 .
-	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build \
-		-trimpath -ldflags="-s -w -X main.commit=$commit" -buildmode=pie \
-		-o dist/cpumon-linux-arm64 .
-	(cd dist && sha256sum cpumon-linux-amd64 cpumon-linux-arm64 >checksums.txt)
-	info "Binaries built in dist/:"
-	ls -lh dist/
-}
-
-tag_and_push() {
-	local tag_opts="-a"
-	local push_opts=""
-	if [ "$FORCE" = true ]; then
-		tag_opts="-fa"
-		push_opts="--force"
-	fi
-
-	git push origin HEAD
-	git tag $tag_opts "$VERSION" -m "$VERSION"
-	git push origin "$VERSION" $push_opts
-	info "Tag $VERSION pushed to origin"
-}
-
-create_release() {
-	if [ "$FORCE" = true ]; then
-		if gh release view "$VERSION" --json id &>/dev/null 2>&1; then
-			warn "Release $VERSION already exists on GitHub. Deleting..."
-			gh release delete "$VERSION" --yes
-		fi
-	fi
-
-	gh release create "$VERSION" \
-		dist/cpumon-linux-amd64 \
-		dist/cpumon-linux-arm64 \
-		dist/checksums.txt \
-		--title "$VERSION" \
-		--notes-file "$CHANGELOG_FILE"
-
-	rm -f "$CHANGELOG_FILE"
-	info "Release $VERSION created successfully!"
-
-	local repo
-	repo=$(git remote get-url origin 2>/dev/null | sed 's|.*github.com[:/]||; s|\.git$||')
-	info "URL: https://github.com/$repo/releases/tag/$VERSION"
-}
-
-publish_aur() {
-	info "Publishing to AUR..."
-	make aur-publish RELEASE_VERSION="$VERSION"
-	if ! git diff --quiet -- aur/PKGBUILD aur/.SRCINFO; then
-		git add aur/PKGBUILD aur/.SRCINFO
-		git commit -m "chore: update AUR metadata for $VERSION"
-		git push origin main
-	fi
-	info "AUR publish complete"
+	done <<<"$tags"
+	base="${latest%.*}"
+	patch="${latest##*.}"
+	[ "${#patch}" -le 18 ] || error "Patch too large to suggest; specify vX.Y.Z explicitly."
+	printf '%s.%s\n' "$base" "$((patch + 1))"
 }
 
 main() {
-	echo ""
-	echo "========================================"
-	echo "  cpumon release script"
-	echo "========================================"
-	echo ""
+	[ "$#" -le 1 ] || error "Usage: scripts/release.sh [vX.Y.Z]"
+	local version="${1:-}" status branch head remote_head existing input
+	if [ -n "$version" ]; then
+		valid_version "$version" || error "Version must match vX.Y.Z, got: $version"
+	fi
 
-	preflight_checks
-	resolve_version
-	generate_changelog
-	bump_version
-	build_binaries
-	tag_and_push
-	create_release
-	publish_aur
+	status=$(git status --porcelain --untracked-files=all)
+	[ -z "$status" ] || error "Working tree has uncommitted changes. Commit or stash first."
+	branch=$(git rev-parse --abbrev-ref HEAD)
+	[ "$branch" = main ] || error "Releases must be cut from main, currently on '$branch'."
+	head=$(git rev-parse HEAD)
+	remote_head=$(git ls-remote --exit-code --refs origin refs/heads/main)
+	remote_head="${remote_head%%[[:space:]]*}"
+	[ "$head" = "$remote_head" ] || error "HEAD must match published origin/main. Push or update main first."
 
-	echo ""
-	echo "========================================"
-	echo "  Release $VERSION complete!"
-	echo "========================================"
+	if [ -z "$version" ]; then
+		version=$(suggest_version)
+		printf 'Press Enter to use %s, or type a different version: ' "$version"
+		read -r input
+		version="${input:-$version}"
+	fi
+	valid_version "$version" || error "Version must match vX.Y.Z, got: $version"
+
+	existing=$(git tag --list "$version")
+	[ -z "$existing" ] || error "Tag $version already exists locally. Choose a new version."
+	existing=$(git ls-remote --tags origin "refs/tags/$version")
+	[ -z "$existing" ] || error "Tag $version already exists on origin. Choose a new version."
+
+	git tag -a "$version" "$head" -m "$version"
+	git push --no-follow-tags origin "refs/tags/$version:refs/tags/$version"
+	printf 'Pushed %s. GitHub Actions handles the release and AUR publication.\n' "$version"
 }
 
-main
+main "$@"

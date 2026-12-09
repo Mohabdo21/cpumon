@@ -9,14 +9,14 @@ make build   # debug build
 make run     # build + run
 ```
 
-Requires Go 1.26.4+ (see `go.mod`) and Linux. cpumon reads `/sys` and `/proc`, so real testing needs a physical machine, not a container.
+Use the Go version in `go.mod` on Linux. The test suite uses fixtures; checking live hardware readings requires a machine with supported sensors.
 
 ## Development
 
 - **Zero external deps** - stdlib only. New dependencies need a strong justification in the PR.
 - **Linux only** - this project targets `/sys`, `/proc`, hwmon, and sensors.
 - Keep changes small and scoped. No unrelated refactors.
-- No tests exist yet - add them alongside your change if you can.
+- Run `make test` for the Go suite and release regressions.
 
 ## Lint & Format
 
@@ -25,7 +25,7 @@ make lint   # go vet + golangci-lint
 make check  # fmt + fix + lint, auto-fixes
 ```
 
-CI enforces `golangci-lint` (gofumpt, goimports, gci, golines, errcheck, gosec, staticcheck, govet, unused). No exceptions - run it before pushing.
+Branch pushes and pull requests run `make check`. Commit any fixes it makes: CI fails if the check changes tracked files.
 
 ## Commits
 
@@ -47,4 +47,12 @@ One logical change per commit. Lowercase, no trailing period.
 
 ## Release
 
-Maintainers tag releases via the `release` workflow. Contributors don't need to handle AUR updates or releases.
+From a clean, pushed `main`, run `make release RELEASE_VERSION=vX.Y.Z` (replace `X.Y.Z` with the new version). This pushes the tag. You can also push a new `vX.Y.Z` tag directly on a commit reachable from `main`. Pushing a branch, moving a tag, or deleting one does not publish a release.
+
+Actions checks the tagged commit, publishes the Linux amd64 and arm64 binaries and `checksums.txt` to GitHub Releases, then updates `cpumon` on AUR. If AUR publication fails, fix the cause and use **Re-run failed jobs** on the original run. Do not move or recreate the tag.
+
+**One-time setup:**
+
+1. Enable Actions and [create an environment](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments) named `aur`. Under deployment branches and tags, allow only **tags** matching `v*`.
+2. Register a dedicated SSH public key on the AUR account that can update `cpumon` (see [Arch's AUR submission guide](https://wiki.archlinux.org/title/AUR_submission_guidelines#Authentication)). Store the private key as the `AUR_SSH_PRIVATE_KEY` **environment secret** in `aur`. The key must work without an interactive passphrase.
+3. [Create a tag ruleset](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/creating-rulesets-for-a-repository) for `v*` to restrict creation to release maintainers and block updates and deletion. The workflow in the tagged commit controls publication.

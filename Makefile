@@ -2,7 +2,7 @@ BINARY = cpumon
 BUILD_DIR = build
 AUR_REPO = ssh://aur@aur.archlinux.org/cpumon.git
 AUR_DIR = /tmp/cpumon-aur
-VERSION = $(shell grep 'const releaseVersion' main.go | cut -d'"' -f2)
+VERSION = $(or $(shell git describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null | sed -nE 's/^v([0-9]+\.[0-9]+\.[0-9]+)$$/\1/p'),dev)
 VER_CLEAN = $(patsubst v%,%,$(or $(RELEASE_VERSION),$(VERSION)))
 COMMIT = $(shell git rev-parse --short HEAD 2>/dev/null || echo "unknown")
 GOAMD64 ?= v3
@@ -38,6 +38,7 @@ lint:
 test:
 	go test ./...
 	python3 scripts/release_test.py
+	python3 scripts/aur_test.py
 
 check:
 	go fmt ./...

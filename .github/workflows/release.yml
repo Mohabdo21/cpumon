@@ -2,58 +2,153 @@
 name: Release
 
 on:
-  workflow_dispatch:
+  push:
+    tags: ['v*']
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
-  release:
-    runs-on: ubuntu-latest
+  validate:
+    if: github.event.created == true && github.event.deleted == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      commit: ${{ steps.tag.outputs.commit }}
     steps:
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
+          ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
 
-      - uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c # v6.4.0
+      - name: Validate new version tag and ancestry
+        id: tag
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+          EVENT_COMMIT: ${{ github.event.after }}
+        run: |
+          if [[ ! "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "::error::Expected a release tag in vX.Y.Z format"
+            exit 1
+          fi
+          commit=$(git rev-parse "refs/tags/$TAG^{commit}")
+          if ! [[ "$commit" == "$(git rev-parse "$GITHUB_SHA^{commit}")" && "$commit" == "$(git rev-parse "$EVENT_COMMIT^{commit}")" ]]; then
+            echo "::error::Tag no longer identifies the event commit"
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$commit" origin/main; then
+            echo "::error::Release commit is not reachable from origin/main"
+            exit 1
+          fi
+          printf 'tag=%s\ncommit=%s\n' "$TAG" "$commit" >> "$GITHUB_OUTPUT"
+
+  checks:
+    needs: validate
+    uses: $/.github/workflows/ci.yml
+    permissions:
+      contents: read
+
+  build:
+    needs: [validate, checks]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: ${{ needs.validate.outputs.commit }}
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
         with:
           go-version-file: go.mod
           cache: false
 
-      - name: Build binaries
-        run: |
-          VERSION=$(grep 'const releaseVersion' main.go | cut -d'"' -f2)
-          COMMIT=$(git rev-parse --short HEAD)
-          LDFLAGS="-s -w -X main.version=${VERSION} -X main.commit=${COMMIT}"
-          mkdir -p dist
-          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="${LDFLAGS}" -buildmode=pie -o dist/cpumon-linux-amd64 .
-          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="${LDFLAGS}" -buildmode=pie -o dist/cpumon-linux-arm64 .
-          cd dist && sha256sum * > checksums.txt
+      - name: Build release binaries and checksum manifest
+        shell: bash
+        env:
+          TAG: ${{ needs.validate.outputs.tag }}
+          COMMIT: ${{ needs.validate.outputs.commit }}
+        run: scripts/release-assets.sh "$TAG" "$COMMIT"
 
-      - name: Generate changelog
-        id: changelog
-        run: |
-          PREV_TAG=$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || echo "")
-          if [ -n "$PREV_TAG" ]; then
-            COMMITS=$(git log --oneline --no-decorate ${PREV_TAG}..HEAD | sed 's/^/- /')
-            {
-              echo "body<<EOF"
-              echo "### Commits"
-              echo "$COMMITS"
-              echo "EOF"
-            } >> "$GITHUB_OUTPUT"
-          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: release-binaries
+          path: |
+            dist/cpumon-linux-amd64
+            dist/cpumon-linux-arm64
+            dist/checksums.txt
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
 
-      - name: Create release
+  publish:
+    needs: [validate, checks, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: ${{ needs.validate.outputs.commit }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: release-binaries
+          path: dist
+
+      - name: Revalidate tag and publish GitHub release
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG_NAME: ${{ github.ref_name }}
-          RELEASE_NOTES: ${{ steps.changelog.outputs.body }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.validate.outputs.tag }}
+          COMMIT: ${{ needs.validate.outputs.commit }}
         run: |
-          gh release create "$TAG_NAME" \
-            --generate-notes \
-            --notes "$RELEASE_NOTES" \
-            dist/cpumon-linux-amd64 \
-            dist/cpumon-linux-arm64 \
-            dist/checksums.txt
+          if [[ "$(git rev-parse "refs/tags/$TAG^{commit}")" != "$COMMIT" ]]; then
+            echo "::error::Tag changed after release validation"
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$COMMIT" origin/main; then
+            echo "::error::Release commit is no longer reachable from origin/main"
+            exit 1
+          fi
+          (cd dist && sha256sum --check --strict checksums.txt)
+          if draft=$(gh release view "$TAG" --json isDraft --jq .isDraft); then
+            if [[ "$draft" != false ]]; then
+              echo "::error::Existing release is not published; refusing to change it"
+              exit 1
+            fi
+            existing=$(mktemp -d "$RUNNER_TEMP/release-assets.XXXXXX")
+            trap 'rm -rf "$existing"' EXIT
+            gh release download "$TAG" --dir "$existing" \
+              --pattern cpumon-linux-amd64 --pattern cpumon-linux-arm64 --pattern checksums.txt
+            for asset in cpumon-linux-amd64 cpumon-linux-arm64 checksums.txt; do
+              if ! cmp --silent "dist/$asset" "$existing/$asset"; then
+                echo "::error::Existing release asset differs from this build: $asset"
+                exit 1
+              fi
+            done
+            echo "Existing published release assets match; continuing to AUR"
+          else
+            gh release create "$TAG" --verify-tag --target "$COMMIT" \
+              --title "$TAG" --generate-notes \
+              dist/cpumon-linux-amd64 dist/cpumon-linux-arm64 dist/checksums.txt
+          fi
+
+  aur:
+    needs: [validate, publish]
+    uses: $/.github/workflows/aur.yml
+    permissions:
+      contents: read
+    with:
+      tag: ${{ needs.validate.outputs.tag }}
