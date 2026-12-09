@@ -25,7 +25,7 @@ make lint   # go vet + golangci-lint
 make check  # fmt + fix + lint, auto-fixes
 ```
 
-Branch pushes and pull requests run `make check`. Commit any fixes it makes: CI fails if the check changes tracked files.
+Branch pushes and pull requests run `make check` when they change Go files, `go.mod`, or `go.sum`. Release tags still run the full check. Commit any fixes it makes: CI fails if the check changes tracked files.
 
 ## Commits
 
