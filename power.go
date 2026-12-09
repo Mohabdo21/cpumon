@@ -10,6 +10,8 @@ type RAPLZone struct {
 	Name       string
 	EnergyPath string
 	MaxRangeUJ int64
+	prevUJ     int64
+	prevTime   time.Time
 }
 
 type PowerReading struct {
@@ -23,9 +25,7 @@ type PowerZone struct {
 }
 
 type raplState struct {
-	zones    []RAPLZone
-	prevUJ   []int64
-	prevTime time.Time
+	zones []RAPLZone
 }
 
 func discoverRAPL(fr FileReader) []RAPLZone {
@@ -44,13 +44,17 @@ func discoverRAPL(fr FileReader) []RAPLZone {
 		if err != nil || name == "" {
 			continue
 		}
-		if _, ok := readInt(fr, ePath); !ok {
+		energy, ok := readInt(fr, ePath)
+		if !ok || energy < 0 {
 			continue
 		}
+		now := time.Now()
 		zones = append(zones, RAPLZone{
 			Name:       formatRAPLName(name),
 			EnergyPath: ePath,
 			MaxRangeUJ: readMaxEnergyRange(fr, dir),
+			prevUJ:     energy,
+			prevTime:   now,
 		})
 	}
 	return zones
@@ -93,29 +97,13 @@ func formatRAPLName(name string) string {
 	}
 }
 
-func newRAPLState(fr FileReader, zones []RAPLZone) raplState {
-	s := raplState{
-		zones:    zones,
-		prevUJ:   make([]int64, len(zones)),
-		prevTime: time.Now(),
-	}
-	for i, z := range zones {
-		if v, ok := readInt(fr, z.EnergyPath); ok {
-			s.prevUJ[i] = v
-		}
-	}
-	return s
+func (s *raplState) Read(fr FileReader) PowerReading {
+	return s.readAt(fr, time.Now())
 }
 
-func (s *raplState) Read(fr FileReader) PowerReading {
+func (s *raplState) readAt(fr FileReader, now time.Time) PowerReading {
 	if len(s.zones) == 0 {
 		return PowerReading{}
-	}
-
-	now := time.Now()
-	dt := now.Sub(s.prevTime).Seconds()
-	if dt <= 0 {
-		return PowerReading{Available: true}
 	}
 
 	result := PowerReading{
@@ -123,16 +111,25 @@ func (s *raplState) Read(fr FileReader) PowerReading {
 		Zones:     make([]PowerZone, 0, len(s.zones)),
 	}
 
-	for i, z := range s.zones {
+	for i := range s.zones {
+		z := &s.zones[i]
 		cur, ok := readInt(fr, z.EnergyPath)
-		if !ok {
+		if !ok || cur < 0 {
 			continue
 		}
 
-		delta := energyDelta(cur, s.prevUJ[i], z.MaxRangeUJ)
+		if z.prevTime.IsZero() {
+			z.prevUJ, z.prevTime = cur, now
+			continue
+		}
+		dt := now.Sub(z.prevTime).Seconds()
+		if dt <= 0 {
+			continue
+		}
 
+		delta := energyDelta(cur, z.prevUJ, z.MaxRangeUJ)
 		watts := float64(delta) / 1e6 / dt
-		s.prevUJ[i] = cur
+		z.prevUJ, z.prevTime = cur, now
 
 		result.Zones = append(result.Zones, PowerZone{
 			Name:  z.Name,
@@ -140,6 +137,5 @@ func (s *raplState) Read(fr FileReader) PowerReading {
 		})
 	}
 
-	s.prevTime = now
 	return result
 }

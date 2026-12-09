@@ -80,9 +80,7 @@ func NewMonitor() (*Monitor, error) {
 	m.topology = discoverCoreClasses(fr, m.cpuCoreMap)
 	prepareThermalOrder(m.hwmonTemps, &m.topology)
 
-	if zones := discoverRAPL(fr); len(zones) > 0 {
-		m.rapl = newRAPLState(fr, zones)
-	}
+	m.rapl = raplState{zones: discoverRAPL(fr)}
 
 	hasFreq := len(cpuFreqs) > 0
 	hasThermal := len(hwmonTemps) > 0
