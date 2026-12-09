@@ -34,6 +34,111 @@ func TestUpdateStatsFreqAndFan(t *testing.T) {
 	}
 }
 
+func TestUpdateStatsCPUValidSamples(t *testing.T) {
+	m := &Monitor{stats: SessionStats{StartTime: time.Now()}}
+	for _, usage := range []float64{-1, 40, -1, 80, 0} {
+		m.updateStats(usage, nil, PowerReading{}, 0, -1)
+	}
+	if m.stats.Samples != 5 || m.stats.CPUSamples != 3 ||
+		m.stats.TotalCPU != 120 || m.stats.PeakCPU != 80 {
+		t.Fatalf("CPU stats = %+v, want 5 ticks, 3 valid samples, 120 total, 80 peak", m.stats)
+	}
+	out := captureStdout(t, func() { printSessionSummary(m.stats) })
+	if !strings.Contains(out, "avg 40.0%  peak 80.0%") {
+		t.Errorf("CPU average includes unavailable readings:\n%s", out)
+	}
+}
+
+func TestUpdateStatsMissingCPU(t *testing.T) {
+	m := &Monitor{stats: SessionStats{StartTime: time.Now()}}
+	m.updateStats(-1, nil, PowerReading{}, 0, -1)
+	out := captureStdout(t, func() { printSessionSummary(m.stats) })
+	if strings.Contains(out, "CPU Usage:") {
+		t.Errorf("summary reports unavailable CPU readings:\n%s", out)
+	}
+}
+
+func TestUpdateStatsTemperatureChannel(t *testing.T) {
+	fr := mkMock(map[string]string{})
+	temps := []HwmonTemp{
+		{Input: "hwmon0/temp1_input", LabelName: "Package", coreID: -1},
+		{Input: "hwmon0/temp2_input", LabelName: "Package", coreID: -1},
+	}
+	m := &Monitor{stats: SessionStats{StartTime: time.Now()}}
+	prepareThermalOrder(temps, &m.topology)
+	m.updateStats(-1, nil, PowerReading{}, 0, -1)
+	m.updateStats(-1, []CoreStatus{{IsPackage: true, TempC: -1}}, PowerReading{}, 0, -1)
+	m.updateStats(-1, []CoreStatus{{TempC: 50}}, PowerReading{}, 0, -1)
+	out := captureStdout(t, func() { printSessionSummary(m.stats) })
+	if strings.Contains(out, "Temperature:") {
+		t.Fatalf("summary reports unavailable package temperature:\n%s", out)
+	}
+
+	tests := []struct {
+		name     string
+		first    string
+		second   string
+		wantMin  float64
+		wantPeak float64
+		history  string
+	}{
+		{"first valid channel", "", "40000", 40, 40, "+40.0°C"},
+		{"selected channel missing", "10000", "", 40, 40, ""},
+		{"selected channel invalid", "10000", "-1000", 40, 40, ""},
+		{"both channels present", "99000", "45000", 40, 45, "+45.0°C"},
+		{"zero temperature", "99000", "0", 0, 45, "+0.0°C"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fr.files[temps[0].Input] = tt.first
+			fr.files[temps[1].Input] = tt.second
+			cores, err := readThermalFromHwmon(fr, temps, nil, nil, &m.coreBuf)
+			if err != nil {
+				t.Fatalf("read thermal: %v", err)
+			}
+			m.updateStats(-1, cores, PowerReading{}, 0, -1)
+			if m.stats.MinTemp != tt.wantMin || m.stats.PeakTemp != tt.wantPeak {
+				t.Errorf("temperature history = %.0f/%.0f, want %.0f/%.0f",
+					m.stats.MinTemp, m.stats.PeakTemp, tt.wantMin, tt.wantPeak)
+			}
+			var b strings.Builder
+			writeCoreGrid(&b, cores, m.stats, 80, CoreTopology{})
+			found := false
+			for _, line := range strings.Split(b.String(), "\n") {
+				if !strings.Contains(line, "°C /") {
+					continue
+				}
+				if tt.history == "" || !strings.Contains(line, tt.history) || found {
+					t.Errorf("history shown on wrong channel: %q", line)
+				}
+				found = true
+			}
+			if found != (tt.history != "") {
+				t.Errorf("history presence = %t, want %t:\n%s", found, tt.history != "", b.String())
+			}
+		})
+	}
+	if m.stats.TempInput != temps[1].Input {
+		t.Errorf("temperature source = %q, want %q", m.stats.TempInput, temps[1].Input)
+	}
+}
+
+func TestPrintSessionSummaryZeroTemperature(t *testing.T) {
+	m := &Monitor{stats: SessionStats{StartTime: time.Now()}}
+	fr := mkMock(map[string]string{"temp1_input": "0"})
+	temps := []HwmonTemp{{Input: "temp1_input", LabelName: "Package", coreID: -1}}
+	prepareThermalOrder(temps, &m.topology)
+	cores, err := readThermalFromHwmon(fr, temps, nil, nil, &m.coreBuf)
+	if err != nil {
+		t.Fatalf("read thermal: %v", err)
+	}
+	m.updateStats(-1, cores, PowerReading{}, 0, -1)
+	out := captureStdout(t, func() { printSessionSummary(m.stats) })
+	if !strings.Contains(out, "min 0°C  peak 0°C") {
+		t.Errorf("summary omits valid zero temperature:\n%s", out)
+	}
+}
+
 func TestCollectFanSummaryRejectsInvalidReadings(t *testing.T) {
 	for _, source := range []string{"thinkpad", "hwmon"} {
 		t.Run(source, func(t *testing.T) {
@@ -78,6 +183,7 @@ func TestPrintSessionSummaryIncludesFreqAndFan(t *testing.T) {
 	s := SessionStats{
 		StartTime:   time.Now().Add(-2 * time.Minute),
 		Samples:     120,
+		CPUSamples:  120,
 		TotalCPU:    6000,
 		PeakCPU:     90,
 		TotalFreq:   3000000 * 120,

@@ -224,7 +224,7 @@ func writeCoreGrid(
 		}
 		tc := tempColor(c.TempC)
 		peakStr := ""
-		if stats.Samples > 0 && c.TempC >= 0 {
+		if stats.TempInput != "" && c.Input == stats.TempInput && c.TempC >= 0 {
 			peakStr = fmt.Sprintf("  %s[%.0f°C / %.0f°C]%s",
 				ansiDim, stats.MinTemp, stats.PeakTemp, ansiReset)
 		}
@@ -370,8 +370,8 @@ func printSessionSummary(s SessionStats) {
 	fmt.Printf("\n%s-- Session Summary --%s\n", ansiBold, ansiReset)
 	writeSummaryField("Duration:", fmt.Sprintf("%dm%ds (%d samples)", mins, secs, s.Samples))
 
-	if s.Samples > 0 {
-		avgCPU := s.TotalCPU / float64(s.Samples)
+	if s.CPUSamples > 0 {
+		avgCPU := s.TotalCPU / float64(s.CPUSamples)
 		writeSummaryField("CPU Usage:", fmt.Sprintf("avg %.1f%%  peak %.1f%%", avgCPU, s.PeakCPU))
 	}
 
@@ -383,7 +383,7 @@ func printSessionSummary(s SessionStats) {
 		)
 	}
 
-	if s.Samples > 0 && s.PeakTemp > 0 {
+	if s.TempInput != "" {
 		writeSummaryField(
 			"Temperature:",
 			fmt.Sprintf("min %.0f°C  peak %.0f°C", s.MinTemp, s.PeakTemp),

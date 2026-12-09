@@ -208,6 +208,7 @@ func readThermalFromHwmon(
 
 		cores = append(cores, CoreStatus{
 			coreID:    t.coreID,
+			Input:     t.Input,
 			Label:     label,
 			Freq:      freq,
 			Usage:     usage,

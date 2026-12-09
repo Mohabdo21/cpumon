@@ -149,18 +149,23 @@ func (m *Monitor) updateStats(
 			m.stats.PeakCPU = usage
 		}
 		m.stats.TotalCPU += usage
+		m.stats.CPUSamples++
 	}
 
 	for _, c := range cores {
-		if !c.IsPackage || c.TempC < 0 {
+		if !c.IsPackage || c.TempC < 0 || c.Input == "" {
 			continue
 		}
-		if m.stats.Samples == 0 || c.TempC > m.stats.PeakTemp {
+		if m.stats.TempInput == "" {
+			m.stats.TempInput = c.Input
 			m.stats.PeakTemp = c.TempC
-		}
-		if m.stats.Samples == 0 || c.TempC < m.stats.MinTemp {
 			m.stats.MinTemp = c.TempC
 		}
+		if c.Input != m.stats.TempInput {
+			continue
+		}
+		m.stats.PeakTemp = max(m.stats.PeakTemp, c.TempC)
+		m.stats.MinTemp = min(m.stats.MinTemp, c.TempC)
 		break
 	}
 
