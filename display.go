@@ -258,12 +258,22 @@ func writeOrderedCoreGroups(b *strings.Builder, cores []CoreStatus, width int, t
 		writeCoreRows(b, cores, width)
 		return
 	}
-	split := 0
-	for split < len(cores) && topo.Classes[cores[split].coreID] != CoreClassEfficiency {
-		split++
+	for len(cores) > 0 {
+		class := topo.Classes[cores[0].coreID]
+		title := "Other Cores"
+		switch class {
+		case CoreClassPerformance:
+			title = "P-Cores"
+		case CoreClassEfficiency:
+			title = "E-Cores"
+		}
+		split := 1
+		for split < len(cores) && topo.Classes[cores[split].coreID] == class {
+			split++
+		}
+		writeCoreGroup(b, title, cores[:split], width)
+		cores = cores[split:]
 	}
-	writeCoreGroup(b, "P-Cores", cores[:split], width)
-	writeCoreGroup(b, "E-Cores", cores[split:], width)
 }
 
 func writeCoreGroup(b *strings.Builder, title string, cores []CoreStatus, width int) {

@@ -67,6 +67,9 @@ func discoverCPUCoreMap(fr FileReader, sysRoot string) (map[int]int, CoreTopolog
 		if err != nil {
 			continue
 		}
+		if online, err := fr.Read(filepath.Join(path, "online")); err == nil && online == "0" {
+			continue
+		}
 		cpus = append(cpus, cpuNum)
 	}
 	return mapCPUCoreIDs(fr, cpus)

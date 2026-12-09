@@ -3,8 +3,62 @@ package main
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"testing"
 )
+
+func TestDiscoverCPUCoreMapOfflineTopology(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		online   string
+		err      error
+		complete bool
+	}{
+		{"offline", "0", nil, true},
+		{"online", "1", nil, false},
+		{"missing online flag", "", os.ErrNotExist, false},
+		{"unreadable online flag", "", os.ErrPermission, false},
+		{"malformed online flag", "bad", nil, false},
+		{"invalid signed zero", "-0", nil, false},
+		{"empty online flag", "", nil, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			for cpu := range 2 {
+				path := filepath.Join(root, "devices/system/cpu", fmt.Sprintf("cpu%d", cpu))
+				if err := os.MkdirAll(path, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			onlinePath := filepath.Join(root, "devices/system/cpu/cpu1/online")
+			fr := mkMock(map[string]string{
+				"/sys/devices/system/cpu/cpu0/topology/core_id":             "0",
+				"/sys/devices/system/cpu/cpu0/topology/physical_package_id": "0",
+				onlinePath: tt.online,
+			})
+			fr.errs[onlinePath] = tt.err
+			coreMap, topo := discoverCPUCoreMap(fr, root)
+			if key, ok := coreMap[0]; !ok || key != 0 {
+				t.Fatalf("CPU without online flag was excluded: %v", coreMap)
+			}
+			wantCPUs := 2
+			wantCoreKey := -1
+			if tt.complete {
+				wantCPUs = 1
+				wantCoreKey = 0
+			}
+			if len(coreMap) != wantCPUs || topo.complete != tt.complete {
+				t.Fatalf("core map = %v, complete = %v; want %d CPUs, complete = %v",
+					coreMap, topo.complete, wantCPUs, tt.complete)
+			}
+			temps := []HwmonTemp{{Input: "hwmon0/temp2_input", LabelName: "Core 0"}}
+			prepareThermalOrder(temps, &topo)
+			if temps[0].coreKey != wantCoreKey {
+				t.Fatalf("thermal core key = %d, want %d", temps[0].coreKey, wantCoreKey)
+			}
+		})
+	}
+}
 
 func TestPackageQualifiedCores(t *testing.T) {
 	files := map[string]string{}

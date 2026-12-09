@@ -38,10 +38,16 @@ func prepareThermalOrder(temps []HwmonTemp, topo *CoreTopology) {
 		if a < 0 || !topo.Hybrid {
 			return false
 		}
-		aEff := topo.Classes[temps[i].coreKey] == CoreClassEfficiency
-		bEff := topo.Classes[temps[j].coreKey] == CoreClassEfficiency
-		if aEff != bEff {
-			return !aEff
+		aClass := topo.Classes[temps[i].coreKey]
+		bClass := topo.Classes[temps[j].coreKey]
+		if aClass != bClass {
+			if aClass == CoreClassUnknown {
+				return false
+			}
+			if bClass == CoreClassUnknown {
+				return true
+			}
+			return aClass < bClass
 		}
 		return a < b
 	})
