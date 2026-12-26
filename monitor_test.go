@@ -51,6 +51,10 @@ func TestRawModeDisablesFlowControlAndPreservesOutput(t *testing.T) {
 	ioctl(slave, syscall.TCSETS, unsafe.Pointer(&before))
 	ioctl(slave, syscall.TCGETS, unsafe.Pointer(&before))
 
+	if !isTerminal(slave) {
+		t.Error("PTY not recognized as a terminal")
+	}
+
 	stdin := os.Stdin
 	os.Stdin = slave
 	t.Cleanup(func() { os.Stdin = stdin })
@@ -83,6 +87,22 @@ func TestRawModeDisablesFlowControlAndPreservesOutput(t *testing.T) {
 	ioctl(slave, syscall.TCGETS, unsafe.Pointer(&restored))
 	if restored != before {
 		t.Fatal("original terminal settings were not restored")
+	}
+}
+
+func TestIsTerminalRejectsOtherFiles(t *testing.T) {
+	null, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = null.Close() }()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _, _ = r.Close(), w.Close() }()
+	if isTerminal(null) || isTerminal(w) {
+		t.Fatal("/dev/null or a pipe was recognized as a terminal")
 	}
 }
 

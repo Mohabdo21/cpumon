@@ -71,6 +71,11 @@ func main() {
 		os.Exit(1)
 	}
 
+	if !isTerminal(os.Stdout) {
+		fmt.Fprintln(os.Stderr, "Error: standard output must be a terminal")
+		os.Exit(1)
+	}
+
 	m, err := NewMonitor()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)

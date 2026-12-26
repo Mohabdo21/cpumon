@@ -13,6 +13,18 @@ type winsize struct {
 	_   uint16
 }
 
+//nolint:gosec // Linux ioctl requires unsafe.Pointer
+func isTerminal(f *os.File) bool {
+	var t syscall.Termios
+	_, _, errno := syscall.Syscall(
+		syscall.SYS_IOCTL,
+		f.Fd(),
+		uintptr(syscall.TCGETS),
+		uintptr(unsafe.Pointer(&t)),
+	)
+	return errno == 0
+}
+
 // termSize reports 80 columns and 0 (unknown) rows when stdout is not a terminal.
 //
 //nolint:gosec // Linux ioctl requires unsafe.Pointer
