@@ -60,8 +60,8 @@ func TestWatchKeysScroll(t *testing.T) {
 	scroll := make(chan int)
 	stop := watchKeys(ctx, cancel, scroll)
 
-	// A bare A or B, and left/right arrows, must not scroll.
-	if _, err := writer.WriteString("jkAB\x1b[C\x1b[B\x1b[Aq"); err != nil {
+	// A bare A or B, left/right arrows, F2 and Shift+F2 must neither scroll nor quit.
+	if _, err := writer.WriteString("jkAB\x1b[C\x1bOQ\x1b[1;2Q\x1b[B\x1b[Aq"); err != nil {
 		t.Fatal(err)
 	}
 	var got []int
@@ -78,5 +78,29 @@ func TestWatchKeysScroll(t *testing.T) {
 	stop()
 	if want := []int{1, -1, 1, -1}; !slices.Equal(got, want) {
 		t.Fatalf("scroll steps = %v, want %v", got, want)
+	}
+}
+
+func TestNextKey(t *testing.T) {
+	for input, want := range map[string][]string{
+		"q":               {"q"},
+		"\x1bOQq":         {"\x1bOQ", "q"},
+		"\x1b[1;2Qq":      {"\x1b[1;2Q", "q"},
+		"\x1b[B":          {"\x1b[B"},
+		"\x1bq":           {"q"},
+		"\x1b\x1b[A":      {"\x1b[A"},
+		"\x1b[1\x03":      {"\x03"},
+		"\x1b[3~j\x1b[[B": {"\x1b[3~", "j", "\x1b[[", "B"},
+	} {
+		var got []string
+		var key, seq string
+		for i := range len(input) {
+			if key, seq = nextKey(seq, input[i]); key != "" {
+				got = append(got, key)
+			}
+		}
+		if !slices.Equal(got, want) || seq != "" {
+			t.Errorf("keys for %q = %q (pending %q), want %q", input, got, seq, want)
+		}
 	}
 }

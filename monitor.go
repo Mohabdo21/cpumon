@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -286,22 +287,22 @@ func watchKeys(ctx context.Context, cancel context.CancelFunc, scroll chan<- int
 	stdin := os.Stdin
 	go func() {
 		var buf [1]byte
-		var prev [2]byte
+		var key, seq string
 		for {
 			n, err := stdin.Read(buf[:])
-			if n == 1 && (buf[0] == 'q' || buf[0] == 'Q' || buf[0] == 0x03) {
-				keyCh <- buf[0]
-				return
-			}
 			if n == 1 {
-				if lines := scrollLines(prev, buf[0]); lines != 0 {
+				key, seq = nextKey(seq, buf[0])
+				if key == "q" || key == "Q" || key == "\x03" {
+					keyCh <- buf[0]
+					return
+				}
+				if lines := scrollLines(key); lines != 0 {
 					select {
 					case scroll <- lines:
 					case <-ctx.Done():
 						return
 					}
 				}
-				prev = [2]byte{prev[1], buf[0]}
 			}
 			if err != nil {
 				return
@@ -315,12 +316,28 @@ func watchKeys(ctx context.Context, cancel context.CancelFunc, scroll chan<- int
 	}
 }
 
-func scrollLines(prev [2]byte, key byte) int {
-	arrow := prev == [2]byte{0x1b, '['}
+// nextKey returns an empty key until an escape sequence is complete, so that the final
+// byte of a function key (F2 is ESC O Q or ESC [ 1 ; 2 Q) is not taken for a letter.
+func nextKey(seq string, b byte) (key, pending string) {
 	switch {
-	case key == 'j', arrow && key == 'B':
+	case b == 0x03:
+		return "\x03", ""
+	case b == 0x1b:
+		return "", "\x1b"
+	case seq == "\x1b" && (b == '[' || b == 'O'),
+		strings.HasPrefix(seq, "\x1b[") && b < 0x40:
+		return "", seq + string(rune(b))
+	case seq == "\x1b":
+		return string(rune(b)), ""
+	}
+	return seq + string(rune(b)), ""
+}
+
+func scrollLines(key string) int {
+	switch key {
+	case "j", "\x1b[B":
 		return 1
-	case key == 'k', arrow && key == 'A':
+	case "k", "\x1b[A":
 		return -1
 	}
 	return 0
