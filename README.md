@@ -64,6 +64,8 @@ Example:
 CPUMON_POWER_WARN=50 CPUMON_POWER_CRIT=80 cpumon
 ```
 
+Temperatures turn red at the sensor's high limit, or 10°C below its critical limit if that is lower, and yellow 20°C before that. Without limits, red starts at 80°C.
+
 ## Supported Hardware
 
 - Intel (coretemp)

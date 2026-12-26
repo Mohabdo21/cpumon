@@ -12,6 +12,7 @@ import (
 const (
 	defaultPowerWarn = 15.0
 	defaultPowerCrit = 28.0
+	defaultHotC      = 80.0
 	envPowerWarn     = "CPUMON_POWER_WARN"
 	envPowerCrit     = "CPUMON_POWER_CRIT"
 )
@@ -243,7 +244,7 @@ func writeCoreGrid(
 		if !c.IsPackage {
 			continue
 		}
-		tc := tempColor(c.TempC)
+		tc := tempColor(c.TempC, c.HotC)
 		peakStr := ""
 		if stats.TempInput != "" && c.Input == stats.TempInput && c.TempC >= 0 {
 			peakStr = fmt.Sprintf("  %s[%.0f°C / %.0f°C]%s",
@@ -344,7 +345,7 @@ func writeCoreRows(b *strings.Builder, cores []CoreStatus, width int) {
 }
 
 func writeCoreEntry(b *strings.Builder, c CoreStatus) {
-	tc := tempColor(c.TempC)
+	tc := tempColor(c.TempC, c.HotC)
 	freq := c.Freq
 	if freq == "" {
 		freq = "---"
@@ -380,13 +381,16 @@ func writeThrottleField(b *strings.Builder, label, value string, session int64) 
 	fmt.Fprintf(b, "  %s%-18s%s %s%s%s\n", ansiDim, label+":", ansiReset, color, value, ansiReset)
 }
 
-func tempColor(c float64) string {
+func tempColor(c, hot float64) string {
+	if hot <= 0 {
+		hot = defaultHotC
+	}
 	switch {
 	case c < 0:
 		return ansiDefault
-	case c < 60:
+	case c < hot-20:
 		return ansiGreen
-	case c < 80:
+	case c < hot:
 		return ansiYellow
 	default:
 		return ansiRed

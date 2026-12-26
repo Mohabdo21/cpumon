@@ -304,6 +304,7 @@ func readThermalFromHwmon(
 			core.Temp = fmt.Sprintf("%+.1f°C", core.TempC)
 			core.Limit = t.limit
 			core.CoreLimit = t.coreLimit
+			core.HotC = t.hotC
 		} else if core.Freq == "" && core.Usage < 0 {
 			continue
 		}
@@ -324,10 +325,24 @@ func readHwmonTemp(fr FileReader, t *HwmonTemp) (int64, bool) {
 	return readInt(fr, t.Input)
 }
 
+// hotThreshold returns the sensor's high limit, or 10°C below critical if that is lower.
+// Some Intel CPUs report the same value for both, where red would otherwise come too late.
+func hotThreshold(maxMilli, critMilli int64) float64 {
+	hot := float64(maxMilli) / 1000
+	if nearCrit := float64(
+		critMilli,
+	)/1000 - 10; critMilli > 0 &&
+		(maxMilli <= 0 || nearCrit < hot) {
+		hot = nearCrit
+	}
+	return max(hot, 0)
+}
+
 func refreshThermalLimits(fr FileReader, t *HwmonTemp) {
 	t.limit, t.coreLimit = "", ""
 	crit, critOK := readInt(fr, t.Crit)
 	maxTemp, maxOK := readInt(fr, t.Max)
+	t.hotC = hotThreshold(maxTemp, crit)
 	switch {
 	case critOK && crit > 0 && maxOK && maxTemp > 0:
 		t.limit = fmt.Sprintf(
