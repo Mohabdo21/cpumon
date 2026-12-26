@@ -212,6 +212,17 @@ func TestReadThermalFromHwmon(t *testing.T) {
 			},
 		},
 		{
+			name:      "negative temperature",
+			files:     map[string]string{"t/input": "-5000"},
+			temps:     []HwmonTemp{{Input: "t/input", LabelName: "Tctl"}},
+			wantCores: 1,
+			check: func(t *testing.T, cores []CoreStatus) {
+				if cores[0].Temp != "-5.0°C" {
+					t.Errorf("Temp = %q, want -5.0°C", cores[0].Temp)
+				}
+			},
+		},
+		{
 			name: "limit only when crit present",
 			files: map[string]string{
 				"t/input": "50000",

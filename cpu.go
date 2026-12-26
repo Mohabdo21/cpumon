@@ -301,7 +301,7 @@ func readThermalFromHwmon(
 				t.limitsRefreshAt = now.Add(30 * time.Second)
 			}
 			core.TempC = float64(milli) / 1000.0
-			core.Temp = fmt.Sprintf("+%.1f°C", core.TempC)
+			core.Temp = fmt.Sprintf("%+.1f°C", core.TempC)
 			core.Limit = t.limit
 			core.CoreLimit = t.coreLimit
 		} else if core.Freq == "" && core.Usage < 0 {
