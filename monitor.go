@@ -23,9 +23,6 @@ type Monitor struct {
 	thinkpadFan  bool
 	throttle     throttleState
 	kernel       string
-	governor     string
-	energyBias   string
-	turboBoost   string
 	prevStat     CPUTimes
 	prevCore     map[int]CPUTimes
 	curCoreBuf   map[int]CPUTimes
@@ -65,9 +62,6 @@ func NewMonitor() (*Monitor, error) {
 		thinkpadFan:  thinkpadFan,
 		throttle:     throttle,
 		kernel:       readOrNA(fr, kernelReleasePath),
-		governor:     readOrNA(fr, cpuGovernorPath),
-		energyBias:   readOrNA(fr, cpuEnergyBiasPath),
-		turboBoost:   readTurboBoost(fr),
 		prevStat:     prevStat,
 		prevCore:     prevCore,
 		curCoreBuf:   make(map[int]CPUTimes, len(prevCore)),
@@ -124,9 +118,9 @@ func (m *Monitor) collect() Metrics {
 		Kernel:      m.kernel,
 		Uptime:      readUptime(m.fr),
 		LoadAvg:     readLoadAvg(m.fr),
-		Governor:    m.governor,
-		EnergyBias:  m.energyBias,
-		TurboBoost:  m.turboBoost,
+		Governor:    readOrNA(m.fr, cpuGovernorPath),
+		EnergyBias:  readOrNA(m.fr, cpuEnergyBiasPath),
+		TurboBoost:  readTurboBoost(m.fr),
 		AvgFreq:     avgFreq,
 		CPUUsage:    usage,
 		Cores:       cores,

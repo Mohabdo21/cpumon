@@ -8,6 +8,25 @@ import (
 	"time"
 )
 
+func TestCollectRefreshesPerformanceSettings(t *testing.T) {
+	fr := mkMock(map[string]string{
+		cpuGovernorPath: "powersave", cpuEnergyBiasPath: "power", intelNoTurboPath: "1",
+	})
+	m := Monitor{fr: fr}
+	if got := m.collect(); got.Governor != "powersave" || got.EnergyBias != "power" ||
+		got.TurboBoost != "Disabled" {
+		t.Fatalf("initial settings = %q, %q, %q", got.Governor, got.EnergyBias, got.TurboBoost)
+	}
+	fr.files[cpuGovernorPath] = "performance"
+	fr.files[cpuEnergyBiasPath] = "balance_performance"
+	fr.files[intelNoTurboPath] = "0"
+	got := m.collect()
+	if got.Governor != "performance" || got.EnergyBias != "balance_performance" ||
+		got.TurboBoost != "Enabled" {
+		t.Fatalf("settings after change = %q, %q, %q", got.Governor, got.EnergyBias, got.TurboBoost)
+	}
+}
+
 type firstReadRecorder struct {
 	mockFileReader
 	stop context.CancelFunc
