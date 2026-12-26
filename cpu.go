@@ -84,6 +84,11 @@ func mapCPUCoreIDs(fr FileReader, cpus []int) (map[int]int, CoreTopology) {
 		complete: true,
 	}
 	packages := make(map[int]bool)
+	type physicalCore struct {
+		identity coreIdentity
+		siblings string
+	}
+	keys := make(map[physicalCore]int)
 	for _, cpu := range cpus {
 		coreMap[cpu] = cpu
 		identity, ok := readCPUIdentity(fr, cpu)
@@ -91,10 +96,19 @@ func mapCPUCoreIDs(fr FileReader, cpus []int) (map[int]int, CoreTopology) {
 			topo.complete = false
 			continue
 		}
-		key, exists := topo.CoreIDs[identity]
+		// ARM core IDs repeat across clusters of one package; the sibling list tells them apart.
+		siblings := readOrNA(
+			fr,
+			fmt.Sprintf("/sys/devices/system/cpu/cpu%d/topology/core_cpus_list", cpu),
+		)
+		core := physicalCore{identity, siblings}
+		key, exists := keys[core]
 		if !exists {
 			key = cpu
-			topo.CoreIDs[identity] = key
+			keys[core] = key
+			if _, taken := topo.CoreIDs[identity]; !taken {
+				topo.CoreIDs[identity] = key
+			}
 		}
 		coreMap[cpu] = key
 		packages[identity.PackageID] = true
@@ -265,48 +279,35 @@ func readThermalFromHwmon(
 	now := time.Now()
 	for i := range temps {
 		t := &temps[i]
-		if !hwmonFaultClear(fr, t.faultPath) {
-			continue
-		}
-		milli, ok := readInt(fr, t.Input)
-		if !ok {
-			continue
-		}
-		tempC := float64(milli) / 1000.0
-
-		label := t.displayLabel
-		temp := fmt.Sprintf("+%.1f°C", tempC)
-		if !now.Before(t.limitsRefreshAt) {
-			refreshThermalLimits(fr, t)
-			t.limitsRefreshAt = now.Add(30 * time.Second)
-		}
-
-		isPackage := true
-		freq := ""
-		usage := -1.0
-		if t.coreID >= 0 {
-			isPackage = false
-			coreNum := t.coreKey
-			if f, ok := coreFreqs[coreNum]; ok {
-				freq = f
-			}
-			if u, ok := coreUsage[coreNum]; ok {
-				usage = u
-			}
-		}
-
-		cores = append(cores, CoreStatus{
+		core := CoreStatus{
 			coreID:    t.coreKey,
 			Input:     t.Input,
-			Label:     label,
-			Freq:      freq,
-			Usage:     usage,
-			Temp:      temp,
-			Limit:     t.limit,
-			CoreLimit: t.coreLimit,
-			TempC:     tempC,
-			IsPackage: isPackage,
-		})
+			Label:     t.displayLabel,
+			Usage:     -1,
+			Temp:      "---",
+			TempC:     -1,
+			IsPackage: t.coreID < 0,
+		}
+		if !core.IsPackage {
+			core.Freq = coreFreqs[t.coreKey]
+			if u, ok := coreUsage[t.coreKey]; ok {
+				core.Usage = u
+			}
+		}
+
+		if milli, ok := readHwmonTemp(fr, t); ok {
+			if !now.Before(t.limitsRefreshAt) {
+				refreshThermalLimits(fr, t)
+				t.limitsRefreshAt = now.Add(30 * time.Second)
+			}
+			core.TempC = float64(milli) / 1000.0
+			core.Temp = fmt.Sprintf("+%.1f°C", core.TempC)
+			core.Limit = t.limit
+			core.CoreLimit = t.coreLimit
+		} else if core.Freq == "" && core.Usage < 0 {
+			continue
+		}
+		cores = append(cores, core)
 	}
 	*coreBuf = cores
 
@@ -314,6 +315,13 @@ func readThermalFromHwmon(
 		return nil, ErrNoThermalData
 	}
 	return cores, nil
+}
+
+func readHwmonTemp(fr FileReader, t *HwmonTemp) (int64, bool) {
+	if t.Input == "" || !hwmonFaultClear(fr, t.faultPath) {
+		return 0, false
+	}
+	return readInt(fr, t.Input)
 }
 
 func refreshThermalLimits(fr FileReader, t *HwmonTemp) {

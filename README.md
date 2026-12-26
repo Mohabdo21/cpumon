@@ -39,6 +39,8 @@ cpumon -i 500ms  # 500ms refresh
 cpumon -i 2s     # 2 second refresh
 ```
 
+Cores without their own temperature sensor (AMD, ARM) show frequency and usage, with `---` for temperature.
+
 Requires root for some metrics like power consumption, set read/search file capabilities with:
 
 ```sh

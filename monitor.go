@@ -79,6 +79,7 @@ func NewMonitor() (*Monitor, error) {
 
 	m.topology = discoverCoreClasses(fr, m.cpuCoreMap, topology)
 	prepareThermalOrder(m.hwmonTemps, &m.topology)
+	m.hwmonTemps = addSensorlessCores(m.hwmonTemps, m.cpuCoreMap, &m.topology)
 
 	m.rapl = raplState{zones: discoverRAPL(fr)}
 
