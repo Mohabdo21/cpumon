@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestThrottleReportsWorstCPUAndSession(t *testing.T) {
@@ -46,6 +47,59 @@ func TestThrottleReportsWorstCPUAndSession(t *testing.T) {
 	writeThrottle(&out, got)
 	if !strings.Contains(out.String(), "10 (+4 this session)") {
 		t.Fatalf("session events not displayed:\n%s", out.String())
+	}
+}
+
+func TestThrottleTimesReadOnlyAfterEvents(t *testing.T) {
+	files := map[string]string{}
+	for cpu := range 4 {
+		dir := fmt.Sprintf(cpuThrottleDir, cpu)
+		files[dir+coreThrottleCount] = "0"
+		files[dir+coreThrottleTotal] = "0"
+	}
+	fr := countingFileReader{mockFileReader: mkMock(files), reads: map[string]int{}}
+	state := discoverThrottle(fr, map[int]int{0: 0, 1: 1, 2: 2, 3: 3})
+	timeReads := func() (n int) {
+		for path, reads := range fr.reads {
+			if strings.HasSuffix(path, coreThrottleTotal) {
+				n += reads
+			}
+		}
+		return n
+	}
+	if got := readThrottleInfo(fr, state); got.CoreTotalTime != "0 ms" || timeReads() != 1 {
+		t.Fatalf("idle: %d time reads, %+v; want 1 read and 0 ms", timeReads(), got)
+	}
+	dir := fmt.Sprintf(cpuThrottleDir, 3)
+	files[dir+coreThrottleCount] = "1"
+	files[dir+coreThrottleTotal] = "40"
+	if got := readThrottleInfo(fr, state); got.CoreTotalTime != "40 ms" {
+		t.Fatalf("throttle time after an event = %q, want 40 ms", got.CoreTotalTime)
+	}
+}
+
+func TestCollectLimitsThrottleReads(t *testing.T) {
+	path := fmt.Sprintf(cpuThrottleDir, 0) + coreThrottleCount
+	files := map[string]string{path: "0"}
+	fr := countingFileReader{mockFileReader: mkMock(files), reads: map[string]int{}}
+	m := Monitor{fr: fr, throttle: discoverThrottle(fr, map[int]int{0: 0})}
+	m.collect()
+	if m.throttleNext.IsZero() {
+		t.Fatal("next throttle refresh not scheduled")
+	}
+	m.throttleNext = time.Now().Add(time.Hour)
+	started := fr.reads[path]
+	files[path] = "3"
+	if got := m.collect(); fr.reads[path] != started || got.Throttle.CoreCount != "0" {
+		t.Fatalf(
+			"counters read again too soon: %d reads, %+v",
+			fr.reads[path]-started,
+			got.Throttle,
+		)
+	}
+	m.throttleNext = time.Now()
+	if got := m.collect(); got.Throttle.CoreCount != "3" || got.Throttle.CoreSession != 3 {
+		t.Fatalf("events between refreshes were lost: %+v", got.Throttle)
 	}
 }
 

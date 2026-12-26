@@ -56,17 +56,28 @@ func (s throttleState) worst(fr FileReader, name string) (value, session int64) 
 	return value, session
 }
 
+// timed returns the CPUs whose throttle times need reading. Without events all times are zero,
+// so one CPU is enough to tell whether the kernel provides them.
+func (s throttleState) timed(events int64) throttleState {
+	if events == 0 {
+		s.dirs = s.dirs[:1]
+	}
+	return s
+}
+
 func readThrottleInfo(fr FileReader, state throttleState) ThrottleInfo {
 	if len(state.dirs) == 0 {
 		return ThrottleInfo{}
 	}
 
 	pkgCount, pkgSession := state.worst(fr, pkgThrottleCount)
-	pkgTotal, _ := state.worst(fr, pkgThrottleTotal)
-	pkgMax, _ := state.worst(fr, pkgThrottleMax)
+	pkgTimes := state.timed(pkgCount)
+	pkgTotal, _ := pkgTimes.worst(fr, pkgThrottleTotal)
+	pkgMax, _ := pkgTimes.worst(fr, pkgThrottleMax)
 	coreCount, coreSession := state.worst(fr, coreThrottleCount)
-	coreTotal, _ := state.worst(fr, coreThrottleTotal)
-	coreMax, _ := state.worst(fr, coreThrottleMax)
+	coreTimes := state.timed(coreCount)
+	coreTotal, _ := coreTimes.worst(fr, coreThrottleTotal)
+	coreMax, _ := coreTimes.worst(fr, coreThrottleMax)
 
 	return ThrottleInfo{
 		Available:        true,

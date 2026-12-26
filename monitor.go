@@ -11,7 +11,12 @@ import (
 	"time"
 )
 
-const minSampleWindow = 100 * time.Millisecond
+const (
+	minSampleWindow = 100 * time.Millisecond
+	// The counters are cumulative, so reading them less often loses no events. The value is just
+	// under 1s so that ticker jitter cannot skip a refresh at the default interval.
+	throttleRefresh = 900 * time.Millisecond
+)
 
 type Monitor struct {
 	fr           FileReader
@@ -23,6 +28,8 @@ type Monitor struct {
 	fanLabels    map[string]string
 	thinkpadFan  bool
 	throttle     throttleState
+	throttleInfo ThrottleInfo
+	throttleNext time.Time
 	kernel       string
 	prevStat     CPUTimes
 	prevCore     map[int]CPUTimes
@@ -111,6 +118,11 @@ func (m *Monitor) collect() Metrics {
 	fanStatus, fanRPM, _ := readFanStatus(m.fr, m.fanFiles, m.fanLabels, m.thinkpadFan, &m.lineBuf)
 	power := m.rapl.Read(m.fr)
 
+	if now := time.Now(); !now.Before(m.throttleNext) {
+		m.throttleInfo = readThrottleInfo(m.fr, m.throttle)
+		m.throttleNext = now.Add(throttleRefresh)
+	}
+
 	m.updateStats(usage, cores, power, avgFreqKHZ, fanRPM)
 
 	return Metrics{
@@ -125,7 +137,7 @@ func (m *Monitor) collect() Metrics {
 		AvgFreq:     avgFreq,
 		CPUUsage:    usage,
 		Cores:       cores,
-		Throttle:    readThrottleInfo(m.fr, m.throttle),
+		Throttle:    m.throttleInfo,
 		FanStatus:   fanStatus,
 		Power:       power,
 		Stats:       m.stats,
