@@ -5,7 +5,6 @@ AUR_DIR = /tmp/cpumon-aur
 VERSION = $(or $(shell git describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null | sed -nE 's/^v([0-9]+\.[0-9]+\.[0-9]+)$$/\1/p'),dev)
 VER_CLEAN = $(patsubst v%,%,$(or $(RELEASE_VERSION),$(VERSION)))
 COMMIT = $(shell git rev-parse --short HEAD 2>/dev/null || echo "unknown")
-GOAMD64 ?= v3
 
 .PHONY: build build-optimized run install clean lint check test release aur-clone aur-update aur-publish
 
@@ -15,7 +14,7 @@ build:
 
 build-optimized:
 	@mkdir -p $(BUILD_DIR)
-	CGO_ENABLED=0 GOAMD64=$(GOAMD64) go build \
+	CGO_ENABLED=0 go build \
 		-trimpath \
 		-ldflags="-s -w -X main.version=$(VERSION) -X main.commit=$(COMMIT)" \
 		-buildmode=pie \
