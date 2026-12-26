@@ -49,7 +49,14 @@ One logical change per commit. Lowercase, no trailing period.
 
 From a clean, pushed `main`, run `make release RELEASE_VERSION=vX.Y.Z` (replace `X.Y.Z` with the new version). This pushes the tag. You can also push a new `vX.Y.Z` tag directly on a commit reachable from `main`. Pushing a branch, moving a tag, or deleting one does not publish a release.
 
-Actions checks the tagged commit, publishes the Linux amd64 and arm64 binaries and `checksums.txt` to GitHub Releases, then updates `cpumon` on AUR. If AUR publication fails, fix the cause and use **Re-run failed jobs** on the original run. Do not move or recreate the tag.
+Actions checks the tagged commit, publishes the Linux amd64 and arm64 binaries and `checksums.txt` to GitHub Releases, then updates `cpumon` on AUR. Do not move or recreate the tag.
+
+If AUR publication fails for a reason outside the repository, such as a network error or a wrong secret, use **Re-run failed jobs** on the original run. A re-run [uses the tagged commit](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs), so it cannot pick up a workflow or script fix. In that case, fix `main` for the next release and publish the existing tag from an Arch machine whose SSH key can update the AUR package:
+
+```sh
+bash scripts/aur.sh vX.Y.Z "$(git rev-parse 'vX.Y.Z^{commit}')" \
+  "$(mktemp -d)/cpumon-aur" ssh://aur@aur.archlinux.org/cpumon.git
+```
 
 **One-time setup:**
 

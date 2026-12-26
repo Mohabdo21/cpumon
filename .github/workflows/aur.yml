@@ -63,7 +63,8 @@ jobs:
             -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes
             -o UserKnownHostsFile=/home/aur-builder/.ssh/known_hosts
         run: |
-          release_commit=$(git rev-parse HEAD)
+          # The runner's user owns the checkout, but container steps run as root.
+          release_commit=$(git -c safe.directory="$PWD" rev-parse HEAD)
           runuser -u aur-builder -- bash scripts/aur.sh "$RELEASE_TAG" "$release_commit" \
             /home/aur-builder/cpumon-aur ssh://aur@aur.archlinux.org/cpumon.git
 
