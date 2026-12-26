@@ -46,7 +46,7 @@ Cores without their own temperature sensor (AMD, ARM) show frequency and usage, 
 Requires root for some metrics like power consumption, set read/search file capabilities with:
 
 ```sh
-sudo setcap cap_dac_read_search=ep /bin/cpumon
+sudo setcap cap_dac_read_search=ep "$(command -v cpumon)"
 ```
 
 ## Configuration
