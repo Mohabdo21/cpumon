@@ -102,7 +102,7 @@ func TestRenderFullMetrics(t *testing.T) {
 		"(crit = +100.0°C)",
 		"56%",
 		"H85/C100",
-		"-- Thermal Throttling --",
+		"-- Thermal Throttling (worst CPU since boot) --",
 		"Pkg Events",
 		"3",
 		"Core Total Time",
@@ -148,7 +148,7 @@ func TestRenderMinimalMetrics(t *testing.T) {
 		"-- CPU Performance --",
 		"-- Power Consumption --",
 		"-- CPU Status --",
-		"-- Thermal Throttling --",
+		"-- Thermal Throttling (worst CPU since boot) --",
 		"-- Fan Status --",
 	} {
 		if strings.Contains(out, absent) {

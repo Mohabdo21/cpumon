@@ -19,7 +19,7 @@ type Monitor struct {
 	fanFiles     []string
 	fanLabels    map[string]string
 	thinkpadFan  bool
-	throttleOK   bool
+	throttle     throttleState
 	kernel       string
 	governor     string
 	energyBias   string
@@ -48,7 +48,7 @@ func NewMonitor() (*Monitor, error) {
 	hwmonTemps := discoverCPUTemps(fr, "/sys")
 	fanFiles := discoverFanFiles("/sys")
 	thinkpadFan := fileExists(thinkpadFanPath)
-	throttleOK := fileExists(cpuThrottlePath)
+	throttle := discoverThrottle(fr, cpuCoreMap)
 
 	prevStat, prevCore := readProcStat(fr, nil)
 
@@ -61,7 +61,7 @@ func NewMonitor() (*Monitor, error) {
 		fanFiles:     fanFiles,
 		fanLabels:    make(map[string]string, len(fanFiles)),
 		thinkpadFan:  thinkpadFan,
-		throttleOK:   throttleOK,
+		throttle:     throttle,
 		kernel:       readOrNA(fr, kernelReleasePath),
 		governor:     readOrNA(fr, cpuGovernorPath),
 		energyBias:   readOrNA(fr, cpuEnergyBiasPath),
@@ -87,7 +87,7 @@ func NewMonitor() (*Monitor, error) {
 	hasThermal := len(hwmonTemps) > 0
 	hasFan := thinkpadFan || len(fanFiles) > 0
 
-	if !hasFreq && !hasThermal && !hasFan && !throttleOK {
+	if !hasFreq && !hasThermal && !hasFan && len(throttle.dirs) == 0 {
 		return nil, ErrNoMonitorData
 	}
 
@@ -128,7 +128,7 @@ func (m *Monitor) collect() Metrics {
 		AvgFreq:     avgFreq,
 		CPUUsage:    usage,
 		Cores:       cores,
-		Throttle:    readThrottleInfo(m.fr, m.throttleOK),
+		Throttle:    readThrottleInfo(m.fr, m.throttle),
 		FanStatus:   fanStatus,
 		Power:       power,
 		Stats:       m.stats,

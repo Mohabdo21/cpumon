@@ -151,13 +151,13 @@ func writeThrottle(b *strings.Builder, t ThrottleInfo) {
 	if !t.Available {
 		return
 	}
-	writeHeader(b, "Thermal Throttling")
-	writeThrottleField(b, "Pkg Events", t.PackageCount)
-	writeThrottleField(b, "Pkg Total Time", t.PackageTotalTime)
-	writeThrottleField(b, "Pkg Max Event", t.PackageMaxTime)
-	writeThrottleField(b, "Core Events", t.CoreCount)
-	writeThrottleField(b, "Core Total Time", t.CoreTotalTime)
-	writeThrottleField(b, "Core Max Event", t.CoreMaxTime)
+	writeHeader(b, "Thermal Throttling (worst CPU since boot)")
+	writeThrottleField(b, "Pkg Events", t.PackageCount, t.PackageSession)
+	writeThrottleField(b, "Pkg Total Time", t.PackageTotalTime, 0)
+	writeThrottleField(b, "Pkg Max Event", t.PackageMaxTime, 0)
+	writeThrottleField(b, "Core Events", t.CoreCount, t.CoreSession)
+	writeThrottleField(b, "Core Total Time", t.CoreTotalTime, 0)
+	writeThrottleField(b, "Core Max Event", t.CoreMaxTime, 0)
 	b.WriteByte('\n')
 }
 
@@ -348,10 +348,13 @@ func writeCoreEntry(b *strings.Builder, c CoreStatus) {
 	}
 }
 
-func writeThrottleField(b *strings.Builder, label, value string) {
+func writeThrottleField(b *strings.Builder, label, value string, session int64) {
 	color := ansiDefault
 	if v, err := strconv.ParseInt(value, 10, 64); err == nil && v > 0 {
 		color = ansiRed
+	}
+	if session > 0 {
+		value += fmt.Sprintf(" (+%d this session)", session)
 	}
 	fmt.Fprintf(b, "  %s%-18s%s %s%s%s\n", ansiDim, label+":", ansiReset, color, value, ansiReset)
 }
