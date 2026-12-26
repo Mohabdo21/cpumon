@@ -274,7 +274,9 @@ func coreClassLabel(topo CoreTopology) string {
 
 	switch topo.Vendor {
 	case "AMD":
-		return fmt.Sprintf("%dP + %dE (preferred-core)", p, e)
+		// Rankings reflect silicon quality, not core type:
+		// https://docs.kernel.org/admin-guide/pm/amd-pstate.html
+		return fmt.Sprintf("%d preferred + %d non-preferred", p, e)
 	default:
 		return fmt.Sprintf("%dP + %dE (hybrid)", p, e)
 	}

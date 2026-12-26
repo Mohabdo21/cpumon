@@ -258,14 +258,18 @@ func writeOrderedCoreGroups(b *strings.Builder, cores []CoreStatus, width int, t
 		writeCoreRows(b, cores, width)
 		return
 	}
+	performance, efficiency := "P-Cores", "E-Cores"
+	if topo.Vendor == "AMD" {
+		performance, efficiency = "Preferred Cores", "Non-preferred Cores"
+	}
 	for len(cores) > 0 {
 		class := topo.Classes[cores[0].coreID]
 		title := "Other Cores"
 		switch class {
 		case CoreClassPerformance:
-			title = "P-Cores"
+			title = performance
 		case CoreClassEfficiency:
-			title = "E-Cores"
+			title = efficiency
 		}
 		split := 1
 		for split < len(cores) && topo.Classes[cores[split].coreID] == class {
