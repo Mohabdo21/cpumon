@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -49,17 +50,33 @@ func powerThresholds() (warn, crit float64) {
 	return
 }
 
-func display(m Metrics, interval time.Duration) {
-	fmt.Print(render(m, interval))
+func display(m Metrics, interval time.Duration, offset int) int {
+	_, rows := termSize()
+	frame, offset := fitRows(render(m, interval), rows, offset)
+	fmt.Print("\033[H\033[2J" + frame)
+	return offset
+}
+
+func fitRows(frame string, rows, offset int) (string, int) {
+	// A newline on the bottom row would scroll the screen.
+	frame = strings.TrimSuffix(frame, "\n")
+	lines := strings.Split(frame, "\n")
+	if rows <= 0 || len(lines) <= rows {
+		return frame, 0
+	}
+	body := lines[:len(lines)-1]
+	visible := rows - 1
+	offset = max(0, min(offset, len(body)-visible))
+	status := fmt.Sprintf("  %sLines %d-%d of %d (j/k or arrows to scroll, q or Ctrl+C to exit)%s",
+		ansiDim, min(offset+1, offset+visible), offset+visible, len(body), ansiReset)
+	return strings.Join(append(slices.Clone(body[offset:offset+visible]), status), "\n"), offset
 }
 
 func render(m Metrics, interval time.Duration) string {
-	width := termWidth()
+	width, _ := termSize()
 
 	var b strings.Builder
 	b.Grow(2048)
-
-	b.WriteString("\033[H\033[2J")
 
 	writeSystemInfo(&b, m)
 	writeCPUPerformance(&b, m, width)

@@ -220,8 +220,9 @@ func (m *Monitor) Run(ctx context.Context, interval time.Duration) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	stopQuit := watchQuit(ctx, cancel)
-	defer stopQuit()
+	scroll := make(chan int)
+	stopKeys := watchKeys(ctx, cancel, scroll)
+	defer stopKeys()
 
 	winCh := make(chan os.Signal, 1)
 	signal.Notify(winCh, syscall.SIGWINCH)
@@ -239,15 +240,16 @@ func (m *Monitor) Run(ctx context.Context, interval time.Duration) error {
 	case <-time.After(minSampleWindow):
 	}
 
-	fmt.Print("\033[?1049h")
+	// Auto-wrap is off so that each line takes exactly one row.
+	fmt.Print("\033[?1049h\033[?7l")
 	defer func() { printSessionSummary(m.stats) }()
-	defer fmt.Print("\033[?1049l")
+	defer fmt.Print("\033[?7h\033[?1049l")
 
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
 	last := m.collect()
-	display(last, interval)
+	offset := display(last, interval, 0)
 
 	for {
 		select {
@@ -255,15 +257,17 @@ func (m *Monitor) Run(ctx context.Context, interval time.Duration) error {
 			return nil
 		case <-ticker.C:
 			last = m.collect()
-			display(last, interval)
+			offset = display(last, interval, offset)
 		case <-winCh:
-			display(last, interval)
+			offset = display(last, interval, offset)
+		case lines := <-scroll:
+			offset = display(last, interval, offset+lines)
 		}
 	}
 }
 
-// watchQuit cancels ctx on SIGINT/SIGTERM or q/Q/Ctrl+C and returns signal cleanup.
-func watchQuit(ctx context.Context, cancel context.CancelFunc) func() {
+// watchKeys cancels ctx on SIGINT/SIGTERM or q/Q/Ctrl+C, sends scroll steps, and returns signal cleanup.
+func watchKeys(ctx context.Context, cancel context.CancelFunc, scroll chan<- int) func() {
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
 
@@ -282,11 +286,22 @@ func watchQuit(ctx context.Context, cancel context.CancelFunc) func() {
 	stdin := os.Stdin
 	go func() {
 		var buf [1]byte
+		var prev [2]byte
 		for {
 			n, err := stdin.Read(buf[:])
 			if n == 1 && (buf[0] == 'q' || buf[0] == 'Q' || buf[0] == 0x03) {
 				keyCh <- buf[0]
 				return
+			}
+			if n == 1 {
+				if lines := scrollLines(prev, buf[0]); lines != 0 {
+					select {
+					case scroll <- lines:
+					case <-ctx.Done():
+						return
+					}
+				}
+				prev = [2]byte{prev[1], buf[0]}
 			}
 			if err != nil {
 				return
@@ -298,4 +313,15 @@ func watchQuit(ctx context.Context, cancel context.CancelFunc) func() {
 		signal.Stop(sigCh)
 		wg.Wait()
 	}
+}
+
+func scrollLines(prev [2]byte, key byte) int {
+	arrow := prev == [2]byte{0x1b, '['}
+	switch {
+	case key == 'j', arrow && key == 'B':
+		return 1
+	case key == 'k', arrow && key == 'A':
+		return -1
+	}
+	return 0
 }

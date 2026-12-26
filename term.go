@@ -13,8 +13,10 @@ type winsize struct {
 	_   uint16
 }
 
+// termSize reports 80 columns and 0 (unknown) rows when stdout is not a terminal.
+//
 //nolint:gosec // Linux ioctl requires unsafe.Pointer
-func termWidth() int {
+func termSize() (cols, rows int) {
 	var ws winsize
 	_, _, errno := syscall.Syscall(
 		syscall.SYS_IOCTL,
@@ -23,9 +25,9 @@ func termWidth() int {
 		uintptr(unsafe.Pointer(&ws)),
 	)
 	if errno != 0 || ws.Col == 0 {
-		return 80
+		return 80, 0
 	}
-	return int(ws.Col)
+	return int(ws.Col), int(ws.Row)
 }
 
 //nolint:gosec // Linux ioctl requires unsafe.Pointer

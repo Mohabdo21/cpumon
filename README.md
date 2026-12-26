@@ -39,6 +39,8 @@ cpumon -i 500ms  # 500ms refresh
 cpumon -i 2s     # 2 second refresh
 ```
 
+If the terminal is too short, scroll with `j`/`k` or the arrow keys. Press `q` or Ctrl+C to exit.
+
 Cores without their own temperature sensor (AMD, ARM) show frequency and usage, with `---` for temperature.
 
 Requires root for some metrics like power consumption, set read/search file capabilities with:

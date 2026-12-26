@@ -86,7 +86,7 @@ func TestRawModeDisablesFlowControlAndPreservesOutput(t *testing.T) {
 	}
 }
 
-func TestWatchQuitStopDoesNotWaitForBlockedStdinRead(t *testing.T) {
+func TestWatchKeysStopDoesNotWaitForBlockedStdinRead(t *testing.T) {
 	// Pipe2 gives us blocking FDs like a TTY; os.Pipe uses the runtime poller.
 	var fds [2]int
 	if err := syscall.Pipe2(fds[:], syscall.O_CLOEXEC); err != nil {
@@ -103,7 +103,7 @@ func TestWatchQuitStopDoesNotWaitForBlockedStdinRead(t *testing.T) {
 	})
 
 	ctx, cancel := context.WithCancel(context.Background())
-	stop := watchQuit(ctx, cancel)
+	stop := watchKeys(ctx, cancel, nil)
 
 	if _, err := writer.Write([]byte{'x'}); err != nil {
 		t.Fatal(err)
