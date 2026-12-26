@@ -15,7 +15,6 @@ sha256sums=('ef9c9ae355d5a6878dbbffc4c23ca0cbd17866589199824ade81f34545a86fa8')
 build() {
 	cd "$pkgname"
 	export CGO_ENABLED=0
-	export GOAMD64=v3
 	export GOFLAGS='-buildmode=pie'
 	commit=$(git rev-parse --short HEAD 2>/dev/null || echo "unknown")
 	go build -trimpath -ldflags="-s -w -X main.version=$pkgver -X main.commit=$commit" -o "$pkgname" .

@@ -18,12 +18,13 @@ const (
 	cpuBoostPath      = "/sys/devices/system/cpu/cpufreq/boost"
 
 	// Thermal throttle
-	cpuThrottlePath   = "/sys/devices/system/cpu/cpu0/thermal_throttle/package_throttle_count"
-	pkgThrottleTotal  = "/sys/devices/system/cpu/cpu0/thermal_throttle/package_throttle_total_time_ms"
-	pkgThrottleMax    = "/sys/devices/system/cpu/cpu0/thermal_throttle/package_throttle_max_time_ms"
-	coreThrottleCount = "/sys/devices/system/cpu/cpu0/thermal_throttle/core_throttle_count"
-	coreThrottleTotal = "/sys/devices/system/cpu/cpu0/thermal_throttle/core_throttle_total_time_ms"
-	coreThrottleMax   = "/sys/devices/system/cpu/cpu0/thermal_throttle/core_throttle_max_time_ms"
+	cpuThrottleDir    = "/sys/devices/system/cpu/cpu%d/thermal_throttle/"
+	pkgThrottleCount  = "package_throttle_count"
+	pkgThrottleTotal  = "package_throttle_total_time_ms"
+	pkgThrottleMax    = "package_throttle_max_time_ms"
+	coreThrottleCount = "core_throttle_count"
+	coreThrottleTotal = "core_throttle_total_time_ms"
+	coreThrottleMax   = "core_throttle_max_time_ms"
 
 	// Proc
 	procLoadAvgPath   = "/proc/loadavg"
@@ -111,6 +112,7 @@ type HwmonTemp struct {
 	displayLabel    string
 	limit           string
 	coreLimit       string
+	hotC            float64
 	limitsRefreshAt time.Time
 }
 
@@ -124,6 +126,7 @@ type CoreStatus struct {
 	Limit     string
 	CoreLimit string
 	TempC     float64
+	HotC      float64 // red threshold; 0 when the sensor reports no limit
 	IsPackage bool
 }
 

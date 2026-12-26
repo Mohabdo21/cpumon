@@ -2,6 +2,9 @@ package main
 
 import (
 	"os"
+	"regexp"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -21,6 +24,56 @@ func TestFormatRAPLName(t *testing.T) {
 		if got := formatRAPLName(name); got != want {
 			t.Errorf("formatRAPLName(%q) = %q, want %q", name, got, want)
 		}
+	}
+}
+
+func TestPowerLabelsIdentifyPackages(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		zones [][2]string // directory, kernel zone name
+		want  []string
+	}{
+		{
+			"one package",
+			[][2]string{{"intel-rapl:0", "package-0"}, {"intel-rapl:0:0", "core"}, {"intel-rapl:1", "psys"}},
+			[]string{"Package:", "Cores:", "Platform:"},
+		},
+		{
+			"two packages",
+			[][2]string{
+				{"intel-rapl:0", "package-1"},
+				{"intel-rapl:0:0", "dram"},
+				{"intel-rapl:1", "package-0"},
+				{"intel-rapl:1:0", "dram"},
+				{"intel-rapl:2", "psys"},
+			},
+			[]string{"Package 1:", "DRAM 1:", "Package 0:", "DRAM 0:", "Platform:"},
+		},
+		{
+			"several dies",
+			[][2]string{{"intel-rapl:0", "package-0-die-0"}, {"intel-rapl:1", "package-0-die-1"}},
+			[]string{"package-0-die-0:", "package-0-die-1:"},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			files := map[string]string{}
+			var paths []string
+			for _, zone := range tt.zones {
+				files["/rapl/"+zone[0]+"/name"] = zone[1]
+				files["/rapl/"+zone[0]+"/energy_uj"] = "1000"
+				paths = append(paths, "/rapl/"+zone[0]+"/energy_uj")
+			}
+			fr := mkMock(files)
+			rapl := raplState{zones: readRAPLZones(fr, paths)}
+			power := rapl.readAt(fr, time.Now().Add(time.Second))
+			var out strings.Builder
+			writePower(&out, Metrics{Power: power})
+			plain := regexp.MustCompile(`\x1b\[\d+m`).ReplaceAllString(out.String(), "")
+			got := regexp.MustCompile(`[A-Za-z][\w-]*( \d+)?:`).FindAllString(plain, -1)
+			if !slices.Equal(got, tt.want) {
+				t.Fatalf("labels = %q, want %q", got, tt.want)
+			}
+		})
 	}
 }
 

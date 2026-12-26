@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -11,6 +12,7 @@ import (
 const (
 	defaultPowerWarn = 15.0
 	defaultPowerCrit = 28.0
+	defaultHotC      = 80.0
 	envPowerWarn     = "CPUMON_POWER_WARN"
 	envPowerCrit     = "CPUMON_POWER_CRIT"
 )
@@ -49,17 +51,33 @@ func powerThresholds() (warn, crit float64) {
 	return
 }
 
-func display(m Metrics, interval time.Duration) {
-	fmt.Print(render(m, interval))
+func display(m Metrics, interval time.Duration, offset int) int {
+	_, rows := termSize()
+	frame, offset := fitRows(render(m, interval), rows, offset)
+	fmt.Print("\033[H\033[2J" + frame)
+	return offset
+}
+
+func fitRows(frame string, rows, offset int) (string, int) {
+	// A newline on the bottom row would scroll the screen.
+	frame = strings.TrimSuffix(frame, "\n")
+	lines := strings.Split(frame, "\n")
+	if rows <= 0 || len(lines) <= rows {
+		return frame, 0
+	}
+	body := lines[:len(lines)-1]
+	visible := rows - 1
+	offset = max(0, min(offset, len(body)-visible))
+	status := fmt.Sprintf("  %sLines %d-%d of %d (j/k or arrows to scroll, q or Ctrl+C to exit)%s",
+		ansiDim, min(offset+1, offset+visible), offset+visible, len(body), ansiReset)
+	return strings.Join(append(slices.Clone(body[offset:offset+visible]), status), "\n"), offset
 }
 
 func render(m Metrics, interval time.Duration) string {
-	width := termWidth()
+	width, _ := termSize()
 
 	var b strings.Builder
 	b.Grow(2048)
-
-	b.WriteString("\033[H\033[2J")
 
 	writeSystemInfo(&b, m)
 	writeCPUPerformance(&b, m, width)
@@ -128,8 +146,12 @@ func writePower(b *strings.Builder, m Metrics) {
 		} else if z.Name == "Package" && z.Watts > warn {
 			color = ansiYellow
 		}
+		label := z.Name
+		if z.Package != "" && !strings.HasPrefix(label, "package-") {
+			label += " " + z.Package
+		}
 		fmt.Fprintf(b, "  %s%-14s%s %s%5.1f W%s\n",
-			ansiDim, z.Name+":", ansiReset, color, z.Watts, ansiReset)
+			ansiDim, label+":", ansiReset, color, z.Watts, ansiReset)
 	}
 	b.WriteByte('\n')
 }
@@ -151,13 +173,13 @@ func writeThrottle(b *strings.Builder, t ThrottleInfo) {
 	if !t.Available {
 		return
 	}
-	writeHeader(b, "Thermal Throttling")
-	writeThrottleField(b, "Pkg Events", t.PackageCount)
-	writeThrottleField(b, "Pkg Total Time", t.PackageTotalTime)
-	writeThrottleField(b, "Pkg Max Event", t.PackageMaxTime)
-	writeThrottleField(b, "Core Events", t.CoreCount)
-	writeThrottleField(b, "Core Total Time", t.CoreTotalTime)
-	writeThrottleField(b, "Core Max Event", t.CoreMaxTime)
+	writeHeader(b, "Thermal Throttling (worst CPU since boot)")
+	writeThrottleField(b, "Pkg Events", t.PackageCount, t.PackageSession)
+	writeThrottleField(b, "Pkg Total Time", t.PackageTotalTime, 0)
+	writeThrottleField(b, "Pkg Max Event", t.PackageMaxTime, 0)
+	writeThrottleField(b, "Core Events", t.CoreCount, t.CoreSession)
+	writeThrottleField(b, "Core Total Time", t.CoreTotalTime, 0)
+	writeThrottleField(b, "Core Max Event", t.CoreMaxTime, 0)
 	b.WriteByte('\n')
 }
 
@@ -222,7 +244,7 @@ func writeCoreGrid(
 		if !c.IsPackage {
 			continue
 		}
-		tc := tempColor(c.TempC)
+		tc := tempColor(c.TempC, c.HotC)
 		peakStr := ""
 		if stats.TempInput != "" && c.Input == stats.TempInput && c.TempC >= 0 {
 			peakStr = fmt.Sprintf("  %s[%.0f°C / %.0f°C]%s",
@@ -258,14 +280,18 @@ func writeOrderedCoreGroups(b *strings.Builder, cores []CoreStatus, width int, t
 		writeCoreRows(b, cores, width)
 		return
 	}
+	performance, efficiency := "P-Cores", "E-Cores"
+	if topo.Vendor == "AMD" {
+		performance, efficiency = "Preferred Cores", "Non-preferred Cores"
+	}
 	for len(cores) > 0 {
 		class := topo.Classes[cores[0].coreID]
 		title := "Other Cores"
 		switch class {
 		case CoreClassPerformance:
-			title = "P-Cores"
+			title = performance
 		case CoreClassEfficiency:
-			title = "E-Cores"
+			title = efficiency
 		}
 		split := 1
 		for split < len(cores) && topo.Classes[cores[split].coreID] == class {
@@ -319,7 +345,7 @@ func writeCoreRows(b *strings.Builder, cores []CoreStatus, width int) {
 }
 
 func writeCoreEntry(b *strings.Builder, c CoreStatus) {
-	tc := tempColor(c.TempC)
+	tc := tempColor(c.TempC, c.HotC)
 	freq := c.Freq
 	if freq == "" {
 		freq = "---"
@@ -344,21 +370,27 @@ func writeCoreEntry(b *strings.Builder, c CoreStatus) {
 	}
 }
 
-func writeThrottleField(b *strings.Builder, label, value string) {
+func writeThrottleField(b *strings.Builder, label, value string, session int64) {
 	color := ansiDefault
 	if v, err := strconv.ParseInt(value, 10, 64); err == nil && v > 0 {
 		color = ansiRed
 	}
+	if session > 0 {
+		value += fmt.Sprintf(" (+%d this session)", session)
+	}
 	fmt.Fprintf(b, "  %s%-18s%s %s%s%s\n", ansiDim, label+":", ansiReset, color, value, ansiReset)
 }
 
-func tempColor(c float64) string {
+func tempColor(c, hot float64) string {
+	if hot <= 0 {
+		hot = defaultHotC
+	}
 	switch {
 	case c < 0:
 		return ansiDefault
-	case c < 60:
+	case c < hot-20:
 		return ansiGreen
-	case c < 80:
+	case c < hot:
 		return ansiYellow
 	default:
 		return ansiRed

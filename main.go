@@ -66,8 +66,13 @@ func main() {
 		os.Exit(0)
 	}
 
-	if *interval < 100*time.Millisecond {
+	if *interval < minSampleWindow {
 		fmt.Fprintln(os.Stderr, "Error: interval must be at least 100ms")
+		os.Exit(1)
+	}
+
+	if !isTerminal(os.Stdout) {
+		fmt.Fprintln(os.Stderr, "Error: standard output must be a terminal")
 		os.Exit(1)
 	}
 

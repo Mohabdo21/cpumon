@@ -39,10 +39,14 @@ cpumon -i 500ms  # 500ms refresh
 cpumon -i 2s     # 2 second refresh
 ```
 
+If the terminal is too short, scroll with `j`/`k` or the arrow keys. Press `q` or Ctrl+C to exit.
+
+Cores without their own temperature sensor (AMD, ARM) show frequency and usage, with `---` for temperature.
+
 Requires root for some metrics like power consumption, set read/search file capabilities with:
 
 ```sh
-sudo setcap cap_dac_read_search=ep /bin/cpumon
+sudo setcap cap_dac_read_search=ep "$(command -v cpumon)"
 ```
 
 ## Configuration
@@ -59,6 +63,8 @@ Example:
 ```sh
 CPUMON_POWER_WARN=50 CPUMON_POWER_CRIT=80 cpumon
 ```
+
+Temperatures turn red at the sensor's high limit, or 10°C below its critical limit if that is lower, and yellow 20°C before that. Without limits, red starts at 80°C.
 
 ## Supported Hardware
 

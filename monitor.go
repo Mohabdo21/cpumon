@@ -5,9 +5,17 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
+)
+
+const (
+	minSampleWindow = 100 * time.Millisecond
+	// The counters are cumulative, so reading them less often loses no events. The value is just
+	// under 1s so that ticker jitter cannot skip a refresh at the default interval.
+	throttleRefresh = 900 * time.Millisecond
 )
 
 type Monitor struct {
@@ -19,11 +27,10 @@ type Monitor struct {
 	fanFiles     []string
 	fanLabels    map[string]string
 	thinkpadFan  bool
-	throttleOK   bool
+	throttle     throttleState
+	throttleInfo ThrottleInfo
+	throttleNext time.Time
 	kernel       string
-	governor     string
-	energyBias   string
-	turboBoost   string
 	prevStat     CPUTimes
 	prevCore     map[int]CPUTimes
 	curCoreBuf   map[int]CPUTimes
@@ -48,7 +55,7 @@ func NewMonitor() (*Monitor, error) {
 	hwmonTemps := discoverCPUTemps(fr, "/sys")
 	fanFiles := discoverFanFiles("/sys")
 	thinkpadFan := fileExists(thinkpadFanPath)
-	throttleOK := fileExists(cpuThrottlePath)
+	throttle := discoverThrottle(fr, cpuCoreMap)
 
 	prevStat, prevCore := readProcStat(fr, nil)
 
@@ -61,11 +68,8 @@ func NewMonitor() (*Monitor, error) {
 		fanFiles:     fanFiles,
 		fanLabels:    make(map[string]string, len(fanFiles)),
 		thinkpadFan:  thinkpadFan,
-		throttleOK:   throttleOK,
+		throttle:     throttle,
 		kernel:       readOrNA(fr, kernelReleasePath),
-		governor:     readOrNA(fr, cpuGovernorPath),
-		energyBias:   readOrNA(fr, cpuEnergyBiasPath),
-		turboBoost:   readTurboBoost(fr),
 		prevStat:     prevStat,
 		prevCore:     prevCore,
 		curCoreBuf:   make(map[int]CPUTimes, len(prevCore)),
@@ -79,6 +83,7 @@ func NewMonitor() (*Monitor, error) {
 
 	m.topology = discoverCoreClasses(fr, m.cpuCoreMap, topology)
 	prepareThermalOrder(m.hwmonTemps, &m.topology)
+	m.hwmonTemps = addSensorlessCores(m.hwmonTemps, m.cpuCoreMap, &m.topology)
 
 	m.rapl = raplState{zones: discoverRAPL(fr)}
 
@@ -86,7 +91,7 @@ func NewMonitor() (*Monitor, error) {
 	hasThermal := len(hwmonTemps) > 0
 	hasFan := thinkpadFan || len(fanFiles) > 0
 
-	if !hasFreq && !hasThermal && !hasFan && !throttleOK {
+	if !hasFreq && !hasThermal && !hasFan && len(throttle.dirs) == 0 {
 		return nil, ErrNoMonitorData
 	}
 
@@ -113,6 +118,11 @@ func (m *Monitor) collect() Metrics {
 	fanStatus, fanRPM, _ := readFanStatus(m.fr, m.fanFiles, m.fanLabels, m.thinkpadFan, &m.lineBuf)
 	power := m.rapl.Read(m.fr)
 
+	if now := time.Now(); !now.Before(m.throttleNext) {
+		m.throttleInfo = readThrottleInfo(m.fr, m.throttle)
+		m.throttleNext = now.Add(throttleRefresh)
+	}
+
 	m.updateStats(usage, cores, power, avgFreqKHZ, fanRPM)
 
 	return Metrics{
@@ -121,13 +131,13 @@ func (m *Monitor) collect() Metrics {
 		Kernel:      m.kernel,
 		Uptime:      readUptime(m.fr),
 		LoadAvg:     readLoadAvg(m.fr),
-		Governor:    m.governor,
-		EnergyBias:  m.energyBias,
-		TurboBoost:  m.turboBoost,
+		Governor:    readOrNA(m.fr, cpuGovernorPath),
+		EnergyBias:  readOrNA(m.fr, cpuEnergyBiasPath),
+		TurboBoost:  readTurboBoost(m.fr),
 		AvgFreq:     avgFreq,
 		CPUUsage:    usage,
 		Cores:       cores,
-		Throttle:    readThrottleInfo(m.fr, m.throttleOK),
+		Throttle:    m.throttleInfo,
 		FanStatus:   fanStatus,
 		Power:       power,
 		Stats:       m.stats,
@@ -223,8 +233,9 @@ func (m *Monitor) Run(ctx context.Context, interval time.Duration) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	stopQuit := watchQuit(ctx, cancel)
-	defer stopQuit()
+	scroll := make(chan int)
+	stopKeys := watchKeys(ctx, cancel, scroll)
+	defer stopKeys()
 
 	winCh := make(chan os.Signal, 1)
 	signal.Notify(winCh, syscall.SIGWINCH)
@@ -235,15 +246,23 @@ func (m *Monitor) Run(ctx context.Context, interval time.Duration) error {
 		defer restoreTermMode(orig)
 	}
 
-	fmt.Print("\033[?1049h")
+	// The CPU and energy baselines were read moments ago; sampling now would record a false peak.
+	select {
+	case <-ctx.Done():
+		return nil
+	case <-time.After(minSampleWindow):
+	}
+
+	// Auto-wrap is off so that each line takes exactly one row.
+	fmt.Print("\033[?1049h\033[?25l\033[?7l")
 	defer func() { printSessionSummary(m.stats) }()
-	defer fmt.Print("\033[?1049l")
+	defer fmt.Print("\033[?7h\033[?25h\033[?1049l")
 
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
 	last := m.collect()
-	display(last, interval)
+	offset := display(last, interval, 0)
 
 	for {
 		select {
@@ -251,15 +270,17 @@ func (m *Monitor) Run(ctx context.Context, interval time.Duration) error {
 			return nil
 		case <-ticker.C:
 			last = m.collect()
-			display(last, interval)
+			offset = display(last, interval, offset)
 		case <-winCh:
-			display(last, interval)
+			offset = display(last, interval, offset)
+		case lines := <-scroll:
+			offset = display(last, interval, offset+lines)
 		}
 	}
 }
 
-// watchQuit cancels ctx on SIGINT/SIGTERM or q/Q/Ctrl+C and returns signal cleanup.
-func watchQuit(ctx context.Context, cancel context.CancelFunc) func() {
+// watchKeys cancels ctx on SIGINT/SIGTERM or q/Q/Ctrl+C, sends scroll steps, and returns signal cleanup.
+func watchKeys(ctx context.Context, cancel context.CancelFunc, scroll chan<- int) func() {
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
 
@@ -278,11 +299,22 @@ func watchQuit(ctx context.Context, cancel context.CancelFunc) func() {
 	stdin := os.Stdin
 	go func() {
 		var buf [1]byte
+		var key, seq string
 		for {
 			n, err := stdin.Read(buf[:])
-			if n == 1 && (buf[0] == 'q' || buf[0] == 'Q' || buf[0] == 0x03) {
-				keyCh <- buf[0]
-				return
+			if n == 1 {
+				key, seq = nextKey(seq, buf[0])
+				if key == "q" || key == "Q" || key == "\x03" {
+					keyCh <- buf[0]
+					return
+				}
+				if lines := scrollLines(key); lines != 0 {
+					select {
+					case scroll <- lines:
+					case <-ctx.Done():
+						return
+					}
+				}
 			}
 			if err != nil {
 				return
@@ -294,4 +326,31 @@ func watchQuit(ctx context.Context, cancel context.CancelFunc) func() {
 		signal.Stop(sigCh)
 		wg.Wait()
 	}
+}
+
+// nextKey returns an empty key until an escape sequence is complete, so that the final
+// byte of a function key (F2 is ESC O Q or ESC [ 1 ; 2 Q) is not taken for a letter.
+func nextKey(seq string, b byte) (key, pending string) {
+	switch {
+	case b == 0x03:
+		return "\x03", ""
+	case b == 0x1b:
+		return "", "\x1b"
+	case seq == "\x1b" && (b == '[' || b == 'O'),
+		strings.HasPrefix(seq, "\x1b[") && b < 0x40:
+		return "", seq + string(rune(b))
+	case seq == "\x1b":
+		return string(rune(b)), ""
+	}
+	return seq + string(rune(b)), ""
+}
+
+func scrollLines(key string) int {
+	switch key {
+	case "j", "\x1b[B":
+		return 1
+	case "k", "\x1b[A":
+		return -1
+	}
+	return 0
 }

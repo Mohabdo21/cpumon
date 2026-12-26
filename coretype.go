@@ -2,7 +2,9 @@ package main
 
 import (
 	"fmt"
+	"maps"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -30,6 +32,46 @@ type CoreTopology struct {
 // prepareThermalOrder caches core IDs and groups sensors before sampling or rendering.
 func prepareThermalOrder(temps []HwmonTemp, topo *CoreTopology) {
 	prepareThermalIdentities(temps, topo)
+	sortThermalOrder(temps, topo)
+	topo.label = coreClassLabel(*topo)
+}
+
+// AMD k10temp and ARM cpu_thermal expose no per-core sensors. Call after prepareThermalOrder.
+func addSensorlessCores(temps []HwmonTemp, coreMap map[int]int, topo *CoreTopology) []HwmonTemp {
+	sensed := make(map[int]bool)
+	for _, temp := range temps {
+		if temp.coreID < 0 {
+			continue
+		}
+		if temp.coreKey < 0 {
+			// This sensor's core is unknown, so extra rows could list the same core twice.
+			return temps
+		}
+		sensed[temp.coreKey] = true
+	}
+	identities := make(map[int]coreIdentity, len(topo.CoreIDs))
+	for identity, key := range topo.CoreIDs {
+		identities[key] = identity
+	}
+	for _, key := range slices.Compact(slices.Sorted(maps.Values(coreMap))) {
+		if sensed[key] {
+			continue
+		}
+		row := HwmonTemp{coreID: key, coreKey: key, displayLabel: fmt.Sprintf("CPU %d", key)}
+		if identity, ok := identities[key]; ok {
+			row.coreID = identity.CoreID
+			row.displayLabel = fmt.Sprintf("Core %d", identity.CoreID)
+			if topo.packageCount > 1 {
+				row.displayLabel += fmt.Sprintf(" (package %d)", identity.PackageID)
+			}
+		}
+		temps = append(temps, row)
+	}
+	sortThermalOrder(temps, topo)
+	return temps
+}
+
+func sortThermalOrder(temps []HwmonTemp, topo *CoreTopology) {
 	sort.SliceStable(temps, func(i, j int) bool {
 		a, b := temps[i].coreID, temps[j].coreID
 		if (a < 0) != (b < 0) {
@@ -51,7 +93,6 @@ func prepareThermalOrder(temps []HwmonTemp, topo *CoreTopology) {
 		}
 		return a < b
 	})
-	topo.label = coreClassLabel(*topo)
 }
 
 func prepareThermalIdentities(temps []HwmonTemp, topo *CoreTopology) {
@@ -274,7 +315,9 @@ func coreClassLabel(topo CoreTopology) string {
 
 	switch topo.Vendor {
 	case "AMD":
-		return fmt.Sprintf("%dP + %dE (preferred-core)", p, e)
+		// Rankings reflect silicon quality, not core type:
+		// https://docs.kernel.org/admin-guide/pm/amd-pstate.html
+		return fmt.Sprintf("%d preferred + %d non-preferred", p, e)
 	default:
 		return fmt.Sprintf("%dP + %dE (hybrid)", p, e)
 	}

@@ -213,7 +213,7 @@ func TestAMDPackageClassesAndLabels(t *testing.T) {
 	if !classifyByThreshold(map[int]int64{0: 100, 1: 200}, 10, &topo, "AMD") {
 		t.Fatal("AMD preferred-core classification failed")
 	}
-	if coreClassLabel(topo) != "1P + 1E (preferred-core)" {
+	if coreClassLabel(topo) != "1 preferred + 1 non-preferred" {
 		t.Fatalf("AMD classes = %+v", topo)
 	}
 	temps := []HwmonTemp{

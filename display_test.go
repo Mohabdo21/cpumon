@@ -18,6 +18,40 @@ func TestGridFitsPackageQualifiedCoreLabels(t *testing.T) {
 	}
 }
 
+func TestTemperatureColorFollowsSensorLimits(t *testing.T) {
+	for _, tt := range []struct {
+		name        string
+		high, crit  string
+		yellow, red float64
+	}{
+		{"no limits", "", "", 60, 80},
+		{"invalid limits", "0", "-1", 60, 80},
+		{"high below critical", "80000", "100000", 60, 80},
+		{"high equals critical", "100000", "100000", 70, 90},
+		{"high only", "70000", "", 50, 70},
+		{"critical only", "", "105000", 75, 95},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			fr := mkMock(map[string]string{"input": "50000", "max": tt.high, "crit": tt.crit})
+			temps := []HwmonTemp{{Input: "input", LabelName: "Core 0", Max: "max", Crit: "crit"}}
+			prepareThermalOrder(temps, &CoreTopology{})
+			var buf []CoreStatus
+			cores, err := readThermalFromHwmon(fr, temps, nil, nil, &buf)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for temp, want := range map[float64]string{
+				tt.yellow - 0.1: ansiGreen, tt.yellow: ansiYellow,
+				tt.red - 0.1: ansiYellow, tt.red: ansiRed, -1: ansiDefault,
+			} {
+				if got := tempColor(temp, cores[0].HotC); got != want {
+					t.Errorf("color at %.1f = %q, want %q", temp, got, want)
+				}
+			}
+		})
+	}
+}
+
 func TestRenderFullMetrics(t *testing.T) {
 	m := Metrics{
 		DeviceModel: "ThinkPad X1",
@@ -102,7 +136,7 @@ func TestRenderFullMetrics(t *testing.T) {
 		"(crit = +100.0°C)",
 		"56%",
 		"H85/C100",
-		"-- Thermal Throttling --",
+		"-- Thermal Throttling (worst CPU since boot) --",
 		"Pkg Events",
 		"3",
 		"Core Total Time",
@@ -148,7 +182,7 @@ func TestRenderMinimalMetrics(t *testing.T) {
 		"-- CPU Performance --",
 		"-- Power Consumption --",
 		"-- CPU Status --",
-		"-- Thermal Throttling --",
+		"-- Thermal Throttling (worst CPU since boot) --",
 		"-- Fan Status --",
 	} {
 		if strings.Contains(out, absent) {
