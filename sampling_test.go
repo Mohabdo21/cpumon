@@ -66,6 +66,10 @@ func TestRunWaitsForUsableFirstSample(t *testing.T) {
 	if at.IsZero() || !strings.Contains(out, "(1 samples)") {
 		t.Fatalf("monitor did not take exactly one sample:\n%s", out)
 	}
+	hide, show := strings.Index(out, "\x1b[?25l"), strings.LastIndex(out, "\x1b[?25h")
+	if hide < 0 || show < hide {
+		t.Fatalf("cursor must be hidden and then restored:\n%q", out)
+	}
 	if window := at.Sub(start); window < minSampleWindow {
 		t.Fatalf("first sample covers only %v, want at least %v", window, minSampleWindow)
 	}

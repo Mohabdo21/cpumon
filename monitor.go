@@ -242,9 +242,9 @@ func (m *Monitor) Run(ctx context.Context, interval time.Duration) error {
 	}
 
 	// Auto-wrap is off so that each line takes exactly one row.
-	fmt.Print("\033[?1049h\033[?7l")
+	fmt.Print("\033[?1049h\033[?25l\033[?7l")
 	defer func() { printSessionSummary(m.stats) }()
-	defer fmt.Print("\033[?7h\033[?1049l")
+	defer fmt.Print("\033[?7h\033[?25h\033[?1049l")
 
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
