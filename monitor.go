@@ -10,6 +10,8 @@ import (
 	"time"
 )
 
+const minSampleWindow = 100 * time.Millisecond
+
 type Monitor struct {
 	fr           FileReader
 	cpuModel     string
@@ -234,6 +236,13 @@ func (m *Monitor) Run(ctx context.Context, interval time.Duration) error {
 	orig, rawErr := enableRawMode()
 	if rawErr == nil {
 		defer restoreTermMode(orig)
+	}
+
+	// The CPU and energy baselines were read moments ago; sampling now would record a false peak.
+	select {
+	case <-ctx.Done():
+		return nil
+	case <-time.After(minSampleWindow):
 	}
 
 	fmt.Print("\033[?1049h")
