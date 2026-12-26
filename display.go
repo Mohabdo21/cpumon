@@ -145,8 +145,12 @@ func writePower(b *strings.Builder, m Metrics) {
 		} else if z.Name == "Package" && z.Watts > warn {
 			color = ansiYellow
 		}
+		label := z.Name
+		if z.Package != "" && !strings.HasPrefix(label, "package-") {
+			label += " " + z.Package
+		}
 		fmt.Fprintf(b, "  %s%-14s%s %s%5.1f W%s\n",
-			ansiDim, z.Name+":", ansiReset, color, z.Watts, ansiReset)
+			ansiDim, label+":", ansiReset, color, z.Watts, ansiReset)
 	}
 	b.WriteByte('\n')
 }
